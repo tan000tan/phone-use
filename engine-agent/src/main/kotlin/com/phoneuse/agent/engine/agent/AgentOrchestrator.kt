@@ -425,10 +425,32 @@ class AgentOrchestrator(
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            val reason = "Agent 调度异常：${t.message ?: t::class.simpleName}"
-            emitTrace(stepCount, TracePhase.ERROR, "未预期运行异常", reason, 0L)
+            val concise = formatConciseError(t)
+            val reason = concise
+            emitTrace(stepCount, TracePhase.ERROR, concise, t.message ?: t::class.simpleName ?: "UnknownError", 0L)
             val state = emitState(TaskStatus.FAILED, reason)
             return AgentRunResult(state, reason, lastIntent, lastActionResult)
+        }
+    }
+
+    private fun formatConciseError(t: Throwable): String {
+        val raw = t.message.orEmpty().trim()
+        val lower = raw.lowercase()
+        return when {
+            lower.contains("no configured model profile for role planner") ||
+                lower.contains("未绑定 planner") -> "未绑定 PLANNER 模型"
+            lower.contains("http 401") || lower.contains("invalid_api_key") || lower.contains("unauthorized") ->
+                "HTTP 401 API Key 无效"
+            lower.contains("http 403") -> "HTTP 403 接口拒绝访问"
+            lower.contains("http 404") -> "HTTP 404 接口路径或模型不存在"
+            lower.contains("http 429") -> "HTTP 429 请求过于频繁或额度不足"
+            lower.contains("timeout") || lower.contains("sockettimeout") -> "网络超时：请检查网络或代理"
+            lower.contains("unknownhost") || lower.contains("connectexception") -> "网络连接失败：无法连接服务商"
+            lower.contains("networkonmainthread") -> "线程异常：网络请求在主线程触发"
+            lower.contains("json") || lower.contains("parse") ->
+                "JSON 解析失败：${raw.take(80)}"
+            raw.isNotBlank() -> raw.take(120)
+            else -> "执行异常(${t::class.simpleName ?: "Throwable"})"
         }
     }
 

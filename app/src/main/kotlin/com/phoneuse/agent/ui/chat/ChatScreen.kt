@@ -1,5 +1,6 @@
 package com.phoneuse.agent.ui.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,18 +13,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
@@ -32,7 +38,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -55,6 +60,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -67,13 +73,18 @@ import com.phoneuse.agent.data.PresetSkillEntry
 import com.phoneuse.agent.data.SttTriggerMode
 import com.phoneuse.agent.state.ChatUiState
 import com.phoneuse.agent.ui.components.HairlineCard
+import com.phoneuse.agent.ui.components.MonochromeOutlinedButton
+import com.phoneuse.agent.ui.components.MonochromePrimaryButton
+import com.phoneuse.agent.ui.components.OrbIconButton
 import com.phoneuse.agent.ui.components.SafetyModePill
 import com.phoneuse.agent.ui.components.SafetyStatusDot
 import com.phoneuse.agent.ui.theme.AppIcons
 import com.phoneuse.agent.ui.theme.LocalPhoneUsePalette
 
 /**
- * 第 2 页：独立聊天主界面（严格遵循 UI_SPEC.md 第三章）。
+ * 第 2 页：独立聊天主界面（对标 MChat 视觉语言 + 严格遵循 UI_SPEC.md 第三章）。
+ * 仅在底部输入坞外层施加单层 `navigationBarsPadding().imePadding()`，配合 `Scaffold(contentWindowInsets = WindowInsets(0))`
+ * 彻底消除软键盘双倍大白块。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,7 +107,8 @@ fun ChatScreen(
     onClearSttNotice: () -> Unit,
     onClearError: () -> Unit,
     onOpenSkillsScreen: () -> Unit,
-    onOpenProviderSettings: () -> Unit
+    onOpenProviderSettings: () -> Unit,
+    onOpenPermissionsScreen: () -> Unit
 ) {
     val palette = LocalPhoneUsePalette.current
     var inputText by remember { mutableStateOf("") }
@@ -106,6 +118,14 @@ fun ChatScreen(
     var showPlusMenu by remember { mutableStateOf(false) }
     var isHoldRecording by remember { mutableStateOf(false) }
     var dragYOffset by remember { mutableFloatStateOf(0f) }
+
+    BackHandler(enabled = showPlannerPicker || showSafetyPicker || showPlusMenu) {
+        when {
+            showPlannerPicker -> showPlannerPicker = false
+            showSafetyPicker -> showSafetyPicker = false
+            showPlusMenu -> showPlusMenu = false
+        }
+    }
 
     val listState = rememberLazyListState()
     LaunchedEffect(uiState.messages.size) {
@@ -122,13 +142,15 @@ fun ChatScreen(
         AlertDialog(
             onDismissRequest = onDismissTurbo,
             containerColor = palette.card,
+            shape = RoundedCornerShape(20.dp),
             titleContentColor = palette.textPrimary,
             textContentColor = palette.textSecondary,
             title = { Text("确认切入 TURBO 极速模式？", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
                     "TURBO 模式将跳过普通高危动作审批（如发消息、表单确认），仅保留支付/密码/验证码/FLAG_SECURE 与禁区应用硬拦截。",
-                    fontSize = 13.sp
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp
                 )
             },
             confirmButton = {
@@ -147,28 +169,46 @@ fun ChatScreen(
     if (showPlannerPicker) {
         ModalBottomSheet(
             onDismissRequest = { showPlannerPicker = false },
-            containerColor = palette.card
+            containerColor = palette.card,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 260.dp)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .heightIn(max = 280.dp)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("切换 PLANNER 规划模型", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("切换 PLANNER 规划模型", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "模型配置",
+                        color = palette.textSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable {
+                            showPlannerPicker = false
+                            onOpenProviderSettings()
+                        }
+                    )
+                }
                 if (uiState.plannerCandidates.isEmpty()) {
                     Text(
                         "尚未配置 PLANNER 模型，点击前往配置。",
                         color = palette.textSecondary,
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surface)
                             .clickable {
                                 showPlannerPicker = false
                                 onOpenProviderSettings()
                             }
-                            .padding(vertical = 10.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
                     )
                 } else {
                     uiState.plannerCandidates.forEach { model ->
@@ -176,25 +216,29 @@ fun ChatScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (selected) palette.surface else palette.card)
-                                .border(1.dp, if (selected) palette.textPrimary else palette.hairline, RoundedCornerShape(10.dp))
+                                .border(
+                                    width = if (selected) 1.2.dp else 0.8.dp,
+                                    color = if (selected) palette.textPrimary else palette.hairline,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
                                 .clickable {
                                     onSelectPlanner(model.id)
                                     showPlannerPicker = false
                                 }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(model.modelId, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text(model.modelId, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             if (selected) {
-                                Icon(AppIcons.Check, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                                Icon(AppIcons.Check, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
     }
@@ -202,15 +246,16 @@ fun ChatScreen(
     if (showSafetyPicker) {
         ModalBottomSheet(
             onDismissRequest = { showSafetyPicker = false },
-            containerColor = palette.card
+            containerColor = palette.card,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("切换安全门禁模式", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("切换安全门禁模式", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 listOf(
                     Triple(SafetyMode.READ_ONLY, "只读（READ_ONLY）", "仅读屏与只读工具，拦截全部屏幕点击与输入"),
                     Triple(SafetyMode.AUTO, "自动审批（AUTO）", "常规操作自动执行，高危动作挂起弹窗审批"),
@@ -220,86 +265,115 @@ fun ChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) palette.surface else palette.card)
-                            .border(1.dp, if (selected) palette.textPrimary else palette.hairline, RoundedCornerShape(10.dp))
+                            .border(
+                                width = if (selected) 1.2.dp else 0.8.dp,
+                                color = if (selected) palette.textPrimary else palette.hairline,
+                                shape = RoundedCornerShape(14.dp)
+                            )
                             .clickable {
                                 showSafetyPicker = false
                                 onRequestSafetyMode(mode)
                             }
-                            .padding(12.dp),
+                            .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         SafetyStatusDot(color = palette.colorForSafetyMode(mode))
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Text(desc, color = palette.textSecondary, fontSize = 11.sp)
+                            Text(title, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(desc, color = palette.textSecondary, fontSize = 12.sp)
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
     }
 
     Scaffold(
         containerColor = palette.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(palette.background)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.background)
+                    .statusBarsPadding()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(AppIcons.Menu, contentDescription = "打开抽屉", tint = palette.textPrimary)
-                    }
+                    OrbIconButton(
+                        icon = AppIcons.Menu,
+                        contentDescription = "打开抽屉",
+                        onClick = onOpenDrawer,
+                        size = 38.dp
+                    )
 
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    val hasModel = uiState.activePlannerModel != null
                     Surface(
+                        onClick = {
+                            if (hasModel) showPlannerPicker = true else onOpenProviderSettings()
+                        },
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .clickable { showPlannerPicker = true },
+                            .height(38.dp),
                         shape = RoundedCornerShape(999.dp),
-                        color = palette.surface,
-                        border = BorderStroke(1.dp, palette.hairline)
+                        color = if (hasModel) palette.card else palette.safetyTurbo.copy(alpha = 0.12f),
+                        border = BorderStroke(
+                            width = 0.8.dp,
+                            color = if (hasModel) palette.hairline else palette.safetyTurbo.copy(alpha = 0.6f)
+                        )
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = uiState.activePlannerModel?.modelId ?: "未绑定模型",
-                                color = palette.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
+                                text = uiState.activePlannerModel?.modelId ?: "未绑定模型，点击配置",
+                                color = if (hasModel) palette.textPrimary else palette.safetyTurbo,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Icon(AppIcons.ChevronDown, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(14.dp))
+                            Icon(
+                                imageVector = AppIcons.ChevronDown,
+                                contentDescription = null,
+                                tint = if (hasModel) palette.textSecondary else palette.safetyTurbo,
+                                modifier = Modifier.size(14.dp)
+                            )
                         }
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
+                    Spacer(modifier = Modifier.width(8.dp))
 
                     SafetyModePill(
                         mode = uiState.safetyMode,
                         onClick = { showSafetyPicker = true }
                     )
 
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
 
-                    IconButton(onClick = { onToggleOverlay(!uiState.isOverlayEnabled) }) {
-                        Icon(
-                            imageVector = AppIcons.OverlayWindow,
-                            contentDescription = "切换悬浮窗",
-                            tint = if (uiState.isOverlayEnabled) palette.safetyAuto else palette.textSecondary
-                        )
-                    }
+                    OrbIconButton(
+                        icon = AppIcons.OverlayWindow,
+                        contentDescription = "切换悬浮窗",
+                        onClick = { onToggleOverlay(!uiState.isOverlayEnabled) },
+                        size = 38.dp,
+                        tint = if (uiState.isOverlayEnabled) palette.safetyAuto else palette.textSecondary
+                    )
                 }
-                HorizontalDivider(thickness = 1.dp, color = palette.hairline)
+                HorizontalDivider(thickness = 0.8.dp, color = palette.hairline)
             }
         }
     ) { innerPadding ->
@@ -307,22 +381,21 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .imePadding()
         ) {
             if (uiState.taskRunState.status == TaskStatus.STOPPED_BY_EMERGENCY) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.danger.copy(alpha = 0.08f))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("已触发全局急停，屏幕控制锁已释放", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("已触发全局急停，屏幕控制锁已释放", color = palette.danger, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                     Text(
                         text = "复位门禁",
                         color = palette.textPrimary,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clickable(onClick = onResetEmergencyStop)
                     )
@@ -332,15 +405,15 @@ fun ChatScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.surface)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("任务等待人工接管或已暂停", color = palette.textPrimary, fontSize = 12.sp)
+                    Text("任务等待人工接管或已暂停", color = palette.textPrimary, fontSize = 12.5.sp)
                     Text(
                         text = "继续执行",
                         color = palette.safetyAuto,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clickable(onClick = onResumeTask)
                     )
@@ -350,20 +423,21 @@ fun ChatScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.surface)
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "任务运行中 · 步数 ${uiState.taskRunState.stepCount}",
                         color = palette.safetyAuto,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
                         text = "暂停",
                         color = palette.textPrimary,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clickable(onClick = onPauseTask)
                     )
                 }
@@ -374,7 +448,7 @@ fun ChatScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.surface)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -389,11 +463,11 @@ fun ChatScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.danger.copy(alpha = 0.08f))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(err, color = palette.danger, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text(err, color = palette.danger, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("关闭", color = palette.textPrimary, fontSize = 12.sp, modifier = Modifier.clickable(onClick = onClearError))
                 }
@@ -401,34 +475,57 @@ fun ChatScreen(
 
             if (uiState.messages.isEmpty()) {
                 Box(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Phone Use", color = palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Phone Use",
+                            color = palette.textPrimary,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                         Text(
                             text = if (uiState.activePlannerModel == null) {
-                                "请先通过左侧抽屉配置国内直连模型，随后即可下发端侧任务或流式对话。"
+                                "请先配置国内直连模型并绑定 PLANNER，随后即可下发手机任务或流式对话。"
                             } else {
                                 "输入任务指令开始自动执行，或点击左下角 + 选择快捷技能。"
                             },
                             color = palette.textSecondary,
-                            fontSize = 13.sp
+                            fontSize = 14.sp,
+                            lineHeight = 21.sp,
+                            textAlign = TextAlign.Center
                         )
+                        if (uiState.activePlannerModel == null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            MonochromePrimaryButton(
+                                text = "去配置模型",
+                                onClick = onOpenProviderSettings
+                            )
+                        }
                     }
                 }
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(uiState.messages, key = { it.id }) { msg ->
-                        ChatMessageRow(message = msg)
+                        ChatMessageRow(
+                            message = msg,
+                            onOpenProviderSettings = onOpenProviderSettings,
+                            onOpenPermissionsScreen = onOpenPermissionsScreen
+                        )
                     }
                 }
             }
@@ -445,174 +542,200 @@ fun ChatScreen(
                     Text(
                         text = if (willCancel) "松开手指取消语音输入" else "正在聆听 · 上滑取消 · 松开转写",
                         color = if (willCancel) palette.danger else palette.textPrimary,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = palette.hairline)
-
-            // 底部输入坞
-            Row(
+            // 底部输入坞：唯一一处应用 navigationBarsPadding().imePadding()，紧贴软键盘零多余空白
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(palette.background)
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.Bottom
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                Box {
-                    IconButton(onClick = { showPlusMenu = true }) {
-                        Icon(AppIcons.Add, contentDescription = "快捷技能与模式", tint = palette.textPrimary)
-                    }
-                    DropdownMenu(
-                        expanded = showPlusMenu,
-                        onDismissRequest = { showPlusMenu = false },
-                        containerColor = palette.card
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = if (agentExecutionMode) "当前：手机执行任务（点击切为纯对话）" else "当前：纯文本对话（点击切为执行任务）",
-                                    color = palette.textPrimary,
-                                    fontSize = 13.sp
-                                )
-                            },
-                            onClick = {
-                                agentExecutionMode = !agentExecutionMode
-                                showPlusMenu = false
-                            }
-                        )
-                        HorizontalDivider(color = palette.hairline)
-                        uiState.enabledSkills.forEach { skill ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "快捷技能 · ${skill.displayName}",
-                                        color = palette.textPrimary,
-                                        fontSize = 13.sp
-                                    )
-                                },
-                                onClick = {
-                                    showPlusMenu = false
-                                    onTriggerSkill(skill)
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("管理全部技能…", color = palette.textSecondary, fontSize = 12.sp) },
-                            onClick = {
-                                showPlusMenu = false
-                                onOpenSkillsScreen()
-                            }
-                        )
-                    }
-                }
-
-                // 语音输入按钮（支持按住说话+上滑取消 / 点击触发）
-                val micModifier = if (uiState.uiPreferences.sttTriggerMode == SttTriggerMode.HOLD_TO_TALK) {
-                    Modifier
-                        .size(40.dp)
-                        .pointerInput(Unit) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    isHoldRecording = true
-                                    dragYOffset = 0f
-                                },
-                                onDrag = { _, dragAmount ->
-                                    dragYOffset += dragAmount.y
-                                },
-                                onDragEnd = {
-                                    val cancelled = dragYOffset < -90f
-                                    isHoldRecording = false
-                                    dragYOffset = 0f
-                                    onSttReleased(cancelled)
-                                },
-                                onDragCancel = {
-                                    isHoldRecording = false
-                                    dragYOffset = 0f
-                                    onSttReleased(true)
-                                }
-                            )
-                        }
-                        .clickable { onSttReleased(false) }
-                } else {
-                    Modifier
-                        .size(40.dp)
-                        .clickable { onSttReleased(false) }
-                }
-                Box(modifier = micModifier, contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = AppIcons.Mic,
-                        contentDescription = "语音输入",
-                        tint = if (isHoldRecording) palette.safetyAuto else palette.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(palette.surface)
-                        .border(1.dp, palette.hairline, RoundedCornerShape(18.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(26.dp),
+                    color = palette.field,
+                    border = BorderStroke(0.8.dp, palette.hairline)
                 ) {
-                    if (inputText.isEmpty()) {
-                        Text(
-                            text = if (agentExecutionMode) "输入手机操作任务指令…" else "输入纯对话内容…",
-                            color = palette.textSecondary,
-                            fontSize = 14.sp
-                        )
-                    }
-                    BasicTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
-                        cursorBrush = SolidColor(palette.textPrimary),
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-
-                if (isBusy) {
-                    IconButton(onClick = onStopActive) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.danger),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(AppIcons.Stop, contentDescription = "停止", tint = palette.onPrimaryAction, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                } else {
-                    val canSend = inputText.isNotBlank()
-                    IconButton(
-                        enabled = canSend,
-                        onClick = {
-                            val content = inputText.trim()
-                            inputText = ""
-                            if (agentExecutionMode) onStartAgentTask(content) else onSendChat(content)
-                        }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.Bottom
                     ) {
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .clickable { showPlusMenu = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Add,
+                                    contentDescription = "快捷技能与模式",
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showPlusMenu,
+                                onDismissRequest = { showPlusMenu = false },
+                                containerColor = palette.card
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (agentExecutionMode) "当前：手机执行任务（点此切为纯对话）" else "当前：纯文本对话（点此切为执行任务）",
+                                            color = palette.textPrimary,
+                                            fontSize = 13.5.sp
+                                        )
+                                    },
+                                    onClick = {
+                                        agentExecutionMode = !agentExecutionMode
+                                        showPlusMenu = false
+                                    }
+                                )
+                                HorizontalDivider(color = palette.hairline)
+                                uiState.enabledSkills.forEach { skill ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "快捷技能 · ${skill.displayName}",
+                                                color = palette.textPrimary,
+                                                fontSize = 13.5.sp
+                                            )
+                                        },
+                                        onClick = {
+                                            showPlusMenu = false
+                                            onTriggerSkill(skill)
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("管理全部技能…", color = palette.textSecondary, fontSize = 12.5.sp) },
+                                    onClick = {
+                                        showPlusMenu = false
+                                        onOpenSkillsScreen()
+                                    }
+                                )
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (canSend) palette.primaryAction else palette.hairline),
-                            contentAlignment = Alignment.Center
+                                .weight(1f)
+                                .padding(horizontal = 6.dp, vertical = 9.dp)
                         ) {
-                            Icon(
-                                AppIcons.Send,
-                                contentDescription = "发送",
-                                tint = if (canSend) palette.onPrimaryAction else palette.textSecondary,
-                                modifier = Modifier.size(16.dp)
+                            if (inputText.isEmpty()) {
+                                Text(
+                                    text = if (agentExecutionMode) "输入手机操作任务指令…" else "询问 Phone Use…",
+                                    color = palette.placeholder,
+                                    fontSize = 15.sp
+                                )
+                            }
+                            BasicTextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                textStyle = TextStyle(
+                                    color = palette.textPrimary,
+                                    fontSize = 15.sp,
+                                    lineHeight = 21.sp
+                                ),
+                                cursorBrush = SolidColor(palette.textPrimary),
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth()
                             )
+                        }
+
+                        val micModifier = if (uiState.uiPreferences.sttTriggerMode == SttTriggerMode.HOLD_TO_TALK) {
+                            Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .pointerInput(Unit) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            isHoldRecording = true
+                                            dragYOffset = 0f
+                                        },
+                                        onDrag = { _, dragAmount ->
+                                            dragYOffset += dragAmount.y
+                                        },
+                                        onDragEnd = {
+                                            val cancelled = dragYOffset < -90f
+                                            isHoldRecording = false
+                                            dragYOffset = 0f
+                                            onSttReleased(cancelled)
+                                        },
+                                        onDragCancel = {
+                                            isHoldRecording = false
+                                            dragYOffset = 0f
+                                            onSttReleased(true)
+                                        }
+                                    )
+                                }
+                                .clickable { onSttReleased(false) }
+                        } else {
+                            Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable { onSttReleased(false) }
+                        }
+                        Box(modifier = micModifier, contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.Mic,
+                                contentDescription = "语音输入",
+                                tint = if (isHoldRecording) palette.safetyAuto else palette.textSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        if (isBusy) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.danger)
+                                    .clickable(onClick = onStopActive),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    AppIcons.Stop,
+                                    contentDescription = "停止",
+                                    tint = palette.onPrimaryAction,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else {
+                            val canSend = inputText.isNotBlank()
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(if (canSend) palette.primaryAction else palette.sendDisabledBg)
+                                    .clickable(enabled = canSend) {
+                                        val content = inputText.trim()
+                                        inputText = ""
+                                        if (agentExecutionMode) onStartAgentTask(content) else onSendChat(content)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    AppIcons.Send,
+                                    contentDescription = "发送",
+                                    tint = if (canSend) palette.onPrimaryAction else palette.sendDisabledFg,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -622,28 +745,64 @@ fun ChatScreen(
 }
 
 @Composable
-private fun ChatMessageRow(message: ChatMessageRecord) {
+private fun ChatMessageRow(
+    message: ChatMessageRecord,
+    onOpenProviderSettings: () -> Unit,
+    onOpenPermissionsScreen: () -> Unit
+) {
     val palette = LocalPhoneUsePalette.current
     if (message.sender == ChatSender.USER) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 48.dp),
+            horizontalArrangement = Arrangement.End
+        ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.hairline, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .widthIn(max = 280.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(palette.userBubble)
+                    .padding(horizontal = 15.dp, vertical = 10.dp)
             ) {
-                Text(text = message.content, color = palette.textPrimary, fontSize = 14.sp)
+                Text(
+                    text = message.content,
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp
+                )
             }
         }
         return
     }
+
+    val needsModelConfig = message.content.contains("尚未绑定主规划模型 PLANNER") ||
+        message.content.contains("未绑定 PLANNER")
+    val needsAccessibility = message.content.contains("无障碍服务未开启") ||
+        message.content.contains("无障碍未连接")
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         MarkdownMessageBody(content = message.content)
+
+        if (needsModelConfig || needsAccessibility) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (needsModelConfig) {
+                    MonochromePrimaryButton(
+                        text = "去配置模型",
+                        onClick = onOpenProviderSettings
+                    )
+                }
+                if (needsAccessibility) {
+                    MonochromeOutlinedButton(
+                        text = "去开启无障碍",
+                        onClick = onOpenPermissionsScreen
+                    )
+                }
+            }
+        }
 
         val traceCard = TraceCardFormatter.format(message.traces, maxSteps = 40)
         if (traceCard != null) {
@@ -657,7 +816,7 @@ private fun ChatMessageRow(message: ChatMessageRecord) {
                     Text(
                         text = traceCard.collapsedSummary,
                         color = palette.textPrimary,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -673,9 +832,9 @@ private fun ChatMessageRow(message: ChatMessageRecord) {
                 }
                 if (expanded) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider(color = palette.hairline)
+                    HorizontalDivider(thickness = 0.8.dp, color = palette.hairline)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         traceCard.expandedRows.forEach { row ->
                             Column {
                                 Row(
@@ -690,7 +849,7 @@ private fun ChatMessageRow(message: ChatMessageRecord) {
                                     )
                                     Text(text = row.durationLabel, color = palette.textSecondary, fontSize = 11.sp)
                                 }
-                                Text(text = row.summary, color = palette.textPrimary, fontSize = 12.sp)
+                                Text(text = row.summary, color = palette.textPrimary, fontSize = 12.5.sp)
                                 row.redactionNote?.let { note ->
                                     Text(text = note, color = palette.safetyAuto, fontSize = 11.sp)
                                 }
@@ -713,16 +872,16 @@ private fun MarkdownMessageBody(content: String) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.surface)
-                        .border(1.dp, palette.hairline, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.codeBackground)
+                        .border(0.8.dp, palette.hairline, RoundedCornerShape(12.dp))
                         .horizontalScroll(rememberScrollState())
-                        .padding(10.dp)
+                        .padding(12.dp)
                 ) {
                     Text(
                         text = seg.text,
                         color = palette.textPrimary,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
@@ -730,8 +889,8 @@ private fun MarkdownMessageBody(content: String) {
                 Text(
                     text = renderInlineMarkdown(seg.text, palette.textPrimary),
                     color = palette.textPrimary,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp
                 )
             }
         }

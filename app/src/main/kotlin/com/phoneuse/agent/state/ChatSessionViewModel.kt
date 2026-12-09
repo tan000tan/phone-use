@@ -15,10 +15,12 @@ import com.phoneuse.agent.data.PresetSkillEntry
 import com.phoneuse.agent.data.UiPreferences
 import com.phoneuse.agent.di.PendingApprovalUiModel
 import com.phoneuse.agent.di.PhoneUseAppContainer
+import com.phoneuse.agent.engine.agent.AgentCheckpointCodec
 import com.phoneuse.agent.engine.llm.ChatContentPart
 import com.phoneuse.agent.engine.llm.ChatMessage
 import com.phoneuse.agent.engine.llm.ChatRole
 import com.phoneuse.agent.engine.llm.LlmChatRequest
+import com.phoneuse.agent.engine.llm.LlmError
 import com.phoneuse.agent.engine.llm.LlmStreamEvent
 import com.phoneuse.agent.engine.llm.RoutedStreamEvent
 import com.phoneuse.agent.engine.safety.UserApprovalDecision
@@ -150,6 +152,16 @@ class ChatSessionViewModel(
 
             val providers = container.providerConfigRepository.providersFlow.value
             val models = prioritizeSelectedPlanner(container.providerConfigRepository.modelsFlow.value)
+            if (!hasUsablePlanner(models, providers)) {
+                container.chatSessionRepository.updateMessage(sessionId, assistantId) {
+                    it.copy(
+                        content = "尚未绑定主规划模型 PLANNER，请先点击下方「去配置模型」添加服务商并绑定 PLANNER。",
+                        isStreaming = false
+                    )
+                }
+                streamingMessageIdFlow.value = null
+                return@launch
+            }
             val historyMessages = buildLlmChatHistory(sessionId)
 
             val buffer = StringBuilder()
@@ -175,10 +187,11 @@ class ChatSessionViewModel(
                                 }
                             }
                             is LlmStreamEvent.Failed -> {
-                                errorMessageFlow.value = event.error.toString()
+                                val readableErr = formatLlmError(event.error)
+                                errorMessageFlow.value = readableErr
                                 container.chatSessionRepository.updateMessage(sessionId, assistantId) {
                                     it.copy(
-                                        content = buffer.toString().ifBlank { "请求失败：${event.error}" },
+                                        content = buffer.toString().ifBlank { "请求失败：$readableErr" },
                                         isStreaming = false
                                     )
                                 }
@@ -213,6 +226,39 @@ class ChatSessionViewModel(
                     timestampMs = now
                 )
             )
+
+            // 前置自检 1：必须已绑定可用的 PLANNER 主规划模型
+            val providers = container.providerConfigRepository.providersFlow.value
+            val models = container.providerConfigRepository.modelsFlow.value
+            if (!hasUsablePlanner(models, providers)) {
+                container.chatSessionRepository.appendMessage(
+                    sessionId,
+                    ChatMessageRecord(
+                        id = UUID.randomUUID().toString(),
+                        sender = ChatSender.ASSISTANT,
+                        content = "尚未绑定主规划模型 PLANNER，无法启动端侧任务。请点击下方「去配置模型」添加服务商或绑定 PLANNER。",
+                        timestampMs = now + 1L,
+                        isStreaming = false
+                    )
+                )
+                return@launch
+            }
+
+            // 前置自检 2：必须已开启并连接无障碍服务
+            if (!container.isAccessibilityReady()) {
+                container.chatSessionRepository.appendMessage(
+                    sessionId,
+                    ChatMessageRecord(
+                        id = UUID.randomUUID().toString(),
+                        sender = ChatSender.ASSISTANT,
+                        content = "无障碍服务未开启或已断开，当前无法读屏与操控手机。请点击下方「去开启无障碍」完成授权后再试。",
+                        timestampMs = now + 1L,
+                        isStreaming = false
+                    )
+                )
+                return@launch
+            }
+
             val assistantMsgId = UUID.randomUUID().toString()
             activeTaskAssistantBinding = sessionId to assistantMsgId
             container.chatSessionRepository.appendMessage(
@@ -220,7 +266,7 @@ class ChatSessionViewModel(
                 ChatMessageRecord(
                     id = assistantMsgId,
                     sender = ChatSender.ASSISTANT,
-                    content = "已启动端侧执行任务：$trimmed",
+                    content = "正在执行端侧任务：$trimmed",
                     timestampMs = now + 1L,
                     isStreaming = true
                 )
@@ -421,8 +467,17 @@ class ChatSessionViewModel(
                         taskState.status == TaskStatus.FAILED ||
                         taskState.status == TaskStatus.STOPPED_BY_EMERGENCY
                     if (finished) {
-                        container.chatSessionRepository.updateMessage(sessionId, messageId) {
-                            it.copy(isStreaming = false)
+                        val stopReason = taskState.checkpointJson?.let { raw ->
+                            runCatching { AgentCheckpointCodec.decode(raw).lastStopReason }.getOrNull()
+                        }?.takeIf { it.isNotBlank() }
+                        container.chatSessionRepository.updateMessage(sessionId, messageId) { msg ->
+                            val finalContent = when (taskState.status) {
+                                TaskStatus.COMPLETED -> stopReason?.let { "任务已完成：$it" } ?: "任务已完成。"
+                                TaskStatus.FAILED -> "任务执行失败：${stopReason ?: "未知原因，请展开下方轨迹查看详情"}"
+                                TaskStatus.STOPPED_BY_EMERGENCY -> "任务已急停：${stopReason ?: "用户触发全局急停"}"
+                                else -> msg.content
+                            }
+                            msg.copy(content = finalContent, isStreaming = false)
                         }
                     }
                 }
@@ -439,6 +494,29 @@ class ChatSessionViewModel(
         val created = container.chatSessionRepository.createSession(title = initialTitle.take(24))
         selectedSessionIdFlow.value = created.sessionId
         return created.sessionId
+    }
+
+    private fun hasUsablePlanner(
+        models: List<ModelProfile>,
+        providers: List<com.phoneuse.agent.contract.ProviderConfig>
+    ): Boolean {
+        val enabledProviderIds = providers.filter { it.enabled }.map { it.id }.toSet()
+        return models.any { it.role == ModelRole.PLANNER && it.providerId in enabledProviderIds && it.modelId.isNotBlank() }
+    }
+
+    private fun formatLlmError(error: LlmError): String = when (error) {
+        is LlmError.HttpError -> when (error.statusCode) {
+            401 -> "HTTP 401 API Key 无效（${error.message}）"
+            403 -> "HTTP 403 拒绝访问（${error.message}）"
+            404 -> "HTTP 404 接口路径或模型不存在"
+            429 -> "HTTP 429 请求过于频繁或额度不足"
+            else -> "HTTP ${error.statusCode}: ${error.message}"
+        }
+        is LlmError.NetworkError -> if (error.isTimeout) "网络超时：${error.message}" else "网络错误(${error.causeName})：${error.message}"
+        is LlmError.InvalidConfig -> "配置无效：${error.message}"
+        is LlmError.MissingCredential -> "缺少 API Key：${error.message}"
+        is LlmError.ParseError -> "JSON 解析失败：${error.message}"
+        is LlmError.NoRouteAvailable -> "未绑定 PLANNER 模型（${error.message}）"
     }
 
     private fun prioritizeSelectedPlanner(models: List<ModelProfile>): List<ModelProfile> {

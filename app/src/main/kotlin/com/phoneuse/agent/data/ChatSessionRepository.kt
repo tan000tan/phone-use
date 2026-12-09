@@ -1,11 +1,14 @@
 package com.phoneuse.agent.data
 
 import com.phoneuse.agent.contract.TaskStatus
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -13,7 +16,8 @@ import java.util.UUID
  * 聊天会话与执行轨迹持久化仓库。
  */
 class ChatSessionRepository(
-    storageFile: File
+    storageFile: File,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val store = AtomicJsonStore(storageFile)
     private val mutex = Mutex()
@@ -124,8 +128,10 @@ class ChatSessionRepository(
         }
     }
 
-    private fun persistLocked(sessions: List<ChatSessionRecord>) {
-        store.write(ChatSessionStoreData.serializer(), ChatSessionStoreData(sessions))
+    private suspend fun persistLocked(sessions: List<ChatSessionRecord>) {
+        withContext(ioDispatcher) {
+            store.write(ChatSessionStoreData.serializer(), ChatSessionStoreData(sessions))
+        }
         _sessionsFlow.value = sessions
     }
 }

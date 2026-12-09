@@ -243,4 +243,52 @@ class OpenAiCompatibleClientTest {
         }
         assertEquals(listOf(LlmStreamEvent.ContentDelta("第一段")), collected)
     }
+
+    @Test
+    fun pureTextPlannerRequestUsesStringContentForDeepSeekCompatibility() = runTest {
+        val provider = createProvider()
+        server.enqueueJson(
+            statusCode = 200,
+            body = """
+                {
+                  "id": "chatcmpl-ds-1",
+                  "model": "deepseek-chat",
+                  "choices": [
+                    {
+                      "index": 0,
+                      "message": {
+                        "role": "assistant",
+                        "content": "{\"action\":\"launch_app\",\"packageName\":\"微信\",\"reason\":\"打开微信\"}"
+                      },
+                      "finish_reason": "stop"
+                    }
+                  ]
+                }
+            """.trimIndent()
+        )
+
+        val request = LlmChatRequest(
+            messages = listOf(
+                ChatMessage.text(ChatRole.SYSTEM, "输出合法 JSON 动作"),
+                ChatMessage(
+                    role = ChatRole.USER,
+                    parts = listOf(
+                        ChatContentPart.Text("任务目标：打开微信"),
+                        ChatContentPart.Text("当前界面：桌面")
+                    )
+                )
+            ),
+            responseFormatJson = true
+        )
+        val outcome = client.chatCompletion(provider, "deepseek-chat", request)
+        assertTrue(outcome is LlmOutcome.Success)
+
+        val sentJson = Json.parseToJsonElement(server.recordedRequests.last().body).jsonObject
+        assertEquals("deepseek-chat", sentJson["model"]?.jsonPrimitive?.content)
+        val messages = sentJson["messages"]!!.jsonArray
+        // 纯文本消息必须序列化为标准字符串 content，严禁发数组导致部分纯文本模型返回 400
+        assertTrue(messages[0].jsonObject["content"] is kotlinx.serialization.json.JsonPrimitive)
+        assertTrue(messages[1].jsonObject["content"] is kotlinx.serialization.json.JsonPrimitive)
+        assertTrue(messages[1].jsonObject["content"]!!.jsonPrimitive.content.contains("打开微信"))
+    }
 }

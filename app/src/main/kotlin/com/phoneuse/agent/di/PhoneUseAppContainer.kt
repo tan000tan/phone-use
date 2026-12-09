@@ -76,9 +76,11 @@ import com.phoneuse.agent.overlay.OverlayStateStore
 import com.phoneuse.agent.overlay.VisualTouchEffect
 import com.phoneuse.agent.service.InProcessAccessibilityBridge
 import com.phoneuse.agent.service.PhysicalEmergencyKeyHandler
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -133,12 +135,13 @@ class PhoneUseAppContainer(
     treeSource: AccessibilityTreeSource,
     captureSource: ScreenCaptureSource,
     somRenderer: SomRenderer,
-    accessibilityBackend: AccessibilityBackend,
+    private val accessibilityBackend: AccessibilityBackend,
     imeTarget: ImeInputTarget = InProcessImeRegistry,
     val shizukuBridge: ShizukuBridge = NoOpShizukuBridge,
     val toolRegistry: ToolRegistry = NoOpToolRegistry,
     private val screenGeometryProvider: () -> ScreenGeometry = { ScreenGeometry() },
-    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     val overlayStateStore = OverlayStateStore()
     val isMainActivityForeground = MutableStateFlow(false)
@@ -155,17 +158,20 @@ class PhoneUseAppContainer(
                 safetyGatekeeperRef.updatePolicy(updated)
             }
             overlayStateStore.onSafetyModeChanged(updated.mode)
-        }
+        },
+        ioDispatcher = ioDispatcher
     )
 
     val providerConfigRepository = ProviderConfigRepository(
         storageFile = File(storageDir, "provider_configs.json"),
         credentialVault = credentialVault,
-        llmClient = llmClient
+        llmClient = llmClient,
+        ioDispatcher = ioDispatcher
     )
 
     val chatSessionRepository = ChatSessionRepository(
-        storageFile = File(storageDir, "chat_sessions.json")
+        storageFile = File(storageDir, "chat_sessions.json"),
+        ioDispatcher = ioDispatcher
     )
 
     val modelRouter = ModelRouter(llmClient)
@@ -365,6 +371,8 @@ class PhoneUseAppContainer(
             providerConfigRepository.refreshMaskedKeys()
         }
     }
+
+    fun isAccessibilityReady(): Boolean = accessibilityBackend.isReady()
 
     fun submitApprovalDecision(requestId: String, decision: UserApprovalDecision): Boolean {
         val accepted = safetyGatekeeper.approvalCoordinator.submitDecision(requestId, decision)
@@ -566,7 +574,8 @@ class PhoneUseAppContainer(
             imeTarget = imeTarget,
             shizukuBridge = shizukuBridge,
             toolRegistry = toolRegistry,
-            scope = scope
+            scope = scope,
+            ioDispatcher = (scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher) ?: Dispatchers.IO
         )
     }
 }

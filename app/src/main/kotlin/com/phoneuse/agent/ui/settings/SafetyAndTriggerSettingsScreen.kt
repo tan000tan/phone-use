@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -45,6 +47,7 @@ import com.phoneuse.agent.data.UiPreferences
 import com.phoneuse.agent.state.SettingsUiState
 import com.phoneuse.agent.ui.components.HairlineCard
 import com.phoneuse.agent.ui.components.MonochromePrimaryButton
+import com.phoneuse.agent.ui.components.SecondaryPageTopBar
 import com.phoneuse.agent.ui.components.SectionHeaderRow
 import com.phoneuse.agent.ui.safety.ApprovalUiModelMapper
 import com.phoneuse.agent.ui.theme.AppIcons
@@ -80,30 +83,21 @@ fun SafetyAndTriggerSettingsScreen(
     }
 
     Scaffold(
-        containerColor = palette.background,
+        containerColor = palette.settingsBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(palette.background)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(AppIcons.ArrowBack, contentDescription = "返回", tint = palette.textPrimary)
-                    }
-                    Text(
-                        "安全门禁与交互偏好",
-                        color = palette.textPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                HorizontalDivider(color = palette.hairline)
-            }
+            SecondaryPageTopBar(
+                title = "安全门禁与交互偏好",
+                onBack = onBack
+            )
         }
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {

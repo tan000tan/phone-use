@@ -1,6 +1,7 @@
 package com.phoneuse.agent.ui.settings
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -14,9 +15,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,6 +60,7 @@ import com.phoneuse.agent.state.SettingsUiState
 import com.phoneuse.agent.ui.components.HairlineCard
 import com.phoneuse.agent.ui.components.MonochromeOutlinedButton
 import com.phoneuse.agent.ui.components.MonochromePrimaryButton
+import com.phoneuse.agent.ui.components.SecondaryPageTopBar
 import com.phoneuse.agent.ui.components.SectionHeaderRow
 import com.phoneuse.agent.ui.theme.AppIcons
 import com.phoneuse.agent.ui.theme.LocalPhoneUsePalette
@@ -78,6 +82,7 @@ fun ProviderSettingsScreen(
     onDeleteModelProfile: (String) -> Unit,
     onFetchModels: (String) -> Unit,
     onTestConnection: (String, String?) -> Unit,
+    onQuickBindModel: (String, String, ModelRole) -> Unit,
     onGenerateExportPayload: suspend (ExportMode, String?) -> String,
     onImportConfig: (String, String?, ImportConflictPolicy) -> Unit,
     onOpenSafetySettings: () -> Unit,
@@ -98,6 +103,27 @@ fun ProviderSettingsScreen(
     var pendingImportPayload by remember { mutableStateOf<String?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var transferStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    val hasLocalDialog = showAddProviderDialog ||
+        editingProvider != null ||
+        bindingRoleTarget != null ||
+        showExportPassphraseDialog ||
+        (showImportDialog && pendingImportPayload != null)
+
+    BackHandler(enabled = hasLocalDialog) {
+        when {
+            showAddProviderDialog || editingProvider != null -> {
+                showAddProviderDialog = false
+                editingProvider = null
+            }
+            bindingRoleTarget != null -> bindingRoleTarget = null
+            showExportPassphraseDialog -> showExportPassphraseDialog = false
+            showImportDialog -> {
+                showImportDialog = false
+                pendingImportPayload = null
+            }
+        }
+    }
 
     val safCreateDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -276,34 +302,26 @@ fun ProviderSettingsScreen(
     }
 
     Scaffold(
-        containerColor = palette.background,
+        containerColor = palette.settingsBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column(modifier = Modifier.fillMaxWidth().background(palette.background)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(AppIcons.ArrowBack, contentDescription = "返回", tint = palette.textPrimary)
-                    }
-                    Text(
-                        "模型路由与配置互导",
-                        color = palette.textPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
+            SecondaryPageTopBar(
+                title = "模型路由与配置互导",
+                onBack = onBack,
+                trailing = {
                     TextButton(onClick = onOpenSafetySettings) {
-                        Text("安全与触发", color = palette.textPrimary, fontSize = 13.sp)
+                        Text("安全与触发", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
-                HorizontalDivider(color = palette.hairline)
-            }
+            )
         }
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             uiState.errorMessage?.let { err ->
@@ -410,15 +428,58 @@ fun ProviderSettingsScreen(
             }
 
             if (uiState.fetchedModels.isNotEmpty()) {
+                val targetProviderId = uiState.lastFetchedProviderId ?: uiState.providers.firstOrNull()?.id
                 item {
                     HairlineCard {
-                        Text("最近拉取的模型列表（${uiState.fetchedModels.size}）：", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            uiState.fetchedModels.take(12).joinToString(" · ") { it.id },
-                            color = palette.textSecondary,
-                            fontSize = 11.sp
+                            "最近拉取的模型列表（${uiState.fetchedModels.size}，点击一键绑定）：",
+                            color = palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            uiState.fetchedModels.take(10).forEach { remote ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.surface)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = remote.id,
+                                        color = palette.textPrimary,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (targetProviderId != null) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "设为 PLANNER",
+                                                color = palette.safetyAuto,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clickable { onQuickBindModel(targetProviderId, remote.id, ModelRole.PLANNER) }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                            Text(
+                                                text = "设为 VISION",
+                                                color = palette.textPrimary,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier
+                                                    .clickable { onQuickBindModel(targetProviderId, remote.id, ModelRole.VISION) }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

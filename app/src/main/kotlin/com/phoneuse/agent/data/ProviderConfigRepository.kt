@@ -1,6 +1,7 @@
 package com.phoneuse.agent.data
 
 import com.phoneuse.agent.contract.ModelProfile
+import com.phoneuse.agent.contract.ModelRole
 import com.phoneuse.agent.contract.ProviderConfig
 import com.phoneuse.agent.engine.llm.ApiKeyMasker
 import com.phoneuse.agent.engine.llm.ConfigBundle
@@ -13,11 +14,15 @@ import com.phoneuse.agent.engine.llm.ImportedConfigState
 import com.phoneuse.agent.engine.llm.LlmClient
 import com.phoneuse.agent.engine.llm.LlmError
 import com.phoneuse.agent.engine.llm.ModelsFetchResult
+import com.phoneuse.agent.engine.llm.ProviderPresets
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -28,7 +33,8 @@ class ProviderConfigRepository(
     storageFile: File,
     private val credentialVault: CredentialVault,
     private val llmClient: LlmClient,
-    private val transferCodec: ConfigTransferCodec = ConfigTransferCodec(credentialVault)
+    private val transferCodec: ConfigTransferCodec = ConfigTransferCodec(credentialVault),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val store = AtomicJsonStore(storageFile)
     private val mutex = Mutex()
@@ -46,14 +52,36 @@ class ProviderConfigRepository(
     private val _maskedKeysFlow = MutableStateFlow<Map<String, String>>(emptyMap())
     val maskedKeysFlow: StateFlow<Map<String, String>> = _maskedKeysFlow.asStateFlow()
 
-    suspend fun saveProvider(config: ProviderConfig, rawApiKey: String? = null) {
+    suspend fun saveProvider(
+        config: ProviderConfig,
+        rawApiKey: String? = null,
+        autoBindDefaultPlanner: Boolean = true
+    ) {
         if (!rawApiKey.isNullOrBlank()) {
             credentialVault.putApiKey(config.apiKeyAlias, rawApiKey.trim())
         }
         mutex.withLock {
             val updated = _providersFlow.value.associateBy { it.id }.toMutableMap()
             updated[config.id] = config
-            persistLocked(updated.values.toList(), _modelsFlow.value)
+            val currentModels = _modelsFlow.value
+            val nextModels = if (
+                autoBindDefaultPlanner &&
+                config.enabled &&
+                currentModels.none { it.role == ModelRole.PLANNER }
+            ) {
+                val defaultModelId = inferDefaultPlannerModelId(config)
+                currentModels + ModelProfile(
+                    id = "planner_auto_${config.id}",
+                    providerId = config.id,
+                    modelId = defaultModelId,
+                    role = ModelRole.PLANNER,
+                    supportsVision = false,
+                    priority = 100
+                )
+            } else {
+                currentModels
+            }
+            persistLocked(updated.values.toList(), nextModels)
         }
         refreshMaskedKeys()
     }
@@ -156,13 +184,34 @@ class ProviderConfigRepository(
         _maskedKeysFlow.value = masked
     }
 
-    private fun persistLocked(providers: List<ProviderConfig>, models: List<ModelProfile>) {
+    private suspend fun persistLocked(providers: List<ProviderConfig>, models: List<ModelProfile>) {
         val data = ProviderStoreData(
             providers = providers.map(StoredProviderConfig::fromContract),
             models = models.map(StoredModelProfile::fromContract)
         )
-        store.write(ProviderStoreData.serializer(), data)
+        withContext(ioDispatcher) {
+            store.write(ProviderStoreData.serializer(), data)
+        }
         _providersFlow.value = providers
         _modelsFlow.value = models
+    }
+
+    private fun inferDefaultPlannerModelId(config: ProviderConfig): String {
+        val urlLower = config.baseUrl.lowercase()
+        val nameLower = config.name.lowercase()
+        ProviderPresets.all.firstOrNull { preset ->
+            preset.defaultModelId.isNotBlank() && (
+                (preset.defaultBaseUrl.isNotBlank() && urlLower.contains(preset.defaultBaseUrl.lowercase().substringAfter("://").substringBefore("/"))) ||
+                    nameLower.contains(preset.displayName.lowercase().substringBefore("（"))
+                )
+        }?.let { return it.defaultModelId }
+        return when {
+            urlLower.contains("deepseek") || nameLower.contains("deepseek") -> "deepseek-chat"
+            urlLower.contains("dashscope") || nameLower.contains("百炼") || nameLower.contains("qwen") -> "qwen-plus"
+            urlLower.contains("bigmodel") || nameLower.contains("智谱") || nameLower.contains("zhipu") -> "glm-4-plus"
+            urlLower.contains("siliconflow") || nameLower.contains("硅基") -> "Qwen/Qwen2.5-72B-Instruct"
+            urlLower.contains("volces") || nameLower.contains("火山") -> "doubao-1-5-pro-32k"
+            else -> "gpt-4o-mini"
+        }
     }
 }

@@ -57,11 +57,11 @@ class OpenAiCompatibleClient(
 
     private val sseParser = SseStreamParser(json)
 
-    override suspend fun listModels(provider: ProviderConfig): ModelsFetchResult {
+    override suspend fun listModels(provider: ProviderConfig): ModelsFetchResult = withContext(Dispatchers.IO) {
         val startMs = clockMs()
         val prepared = prepareContext(provider, endpointResolver = BaseUrlNormalizer::modelsEndpoint)
         if (prepared is LlmOutcome.Failure) {
-            return ModelsFetchResult(
+            return@withContext ModelsFetchResult(
                 success = false,
                 latencyMs = elapsedSince(startMs),
                 error = prepared.error
@@ -70,7 +70,7 @@ class OpenAiCompatibleClient(
         val ctx = (prepared as LlmOutcome.Success).value
         val request = buildBaseRequest(ctx.url, ctx.apiKey, provider).get().build()
 
-        return when (val exec = executeSimpleCall(ctx.httpClient, request, ctx.apiKey)) {
+        when (val exec = executeSimpleCall(ctx.httpClient, request, ctx.apiKey)) {
             is HttpExecutionResult.Failure -> ModelsFetchResult(
                 success = false,
                 latencyMs = elapsedSince(startMs),
@@ -100,10 +100,10 @@ class OpenAiCompatibleClient(
     override suspend fun testConnection(
         provider: ProviderConfig,
         preferredModelId: String?
-    ): ConnectionTestResult {
+    ): ConnectionTestResult = withContext(Dispatchers.IO) {
         val modelsResult = listModels(provider)
         if (!modelsResult.success) {
-            return ConnectionTestResult(
+            return@withContext ConnectionTestResult(
                 success = false,
                 latencyMs = modelsResult.latencyMs,
                 httpStatus = modelsResult.httpStatus,
@@ -113,7 +113,7 @@ class OpenAiCompatibleClient(
         if (!preferredModelId.isNullOrBlank()) {
             val found = modelsResult.models.any { it.id == preferredModelId }
             if (!found && modelsResult.models.isNotEmpty()) {
-                return ConnectionTestResult(
+                return@withContext ConnectionTestResult(
                     success = false,
                     latencyMs = modelsResult.latencyMs,
                     httpStatus = modelsResult.httpStatus,
@@ -122,7 +122,7 @@ class OpenAiCompatibleClient(
                 )
             }
         }
-        return ConnectionTestResult(
+        ConnectionTestResult(
             success = true,
             latencyMs = modelsResult.latencyMs,
             httpStatus = modelsResult.httpStatus,
@@ -134,13 +134,13 @@ class OpenAiCompatibleClient(
         provider: ProviderConfig,
         modelId: String,
         request: LlmChatRequest
-    ): LlmOutcome<LlmChatResponse> {
+    ): LlmOutcome<LlmChatResponse> = withContext(Dispatchers.IO) {
         if (modelId.isBlank()) {
-            return LlmOutcome.Failure(LlmError.InvalidConfig("modelId must not be blank"))
+            return@withContext LlmOutcome.Failure(LlmError.InvalidConfig("modelId must not be blank"))
         }
         val startMs = clockMs()
         val prepared = prepareContext(provider, endpointResolver = BaseUrlNormalizer::chatCompletionsEndpoint)
-        if (prepared is LlmOutcome.Failure) return prepared
+        if (prepared is LlmOutcome.Failure) return@withContext prepared
         val ctx = (prepared as LlmOutcome.Success).value
 
         val bodyJson = buildChatPayload(modelId, request, stream = false)
@@ -148,7 +148,7 @@ class OpenAiCompatibleClient(
             .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        return when (val exec = executeSimpleCall(ctx.httpClient, httpRequest, ctx.apiKey)) {
+        when (val exec = executeSimpleCall(ctx.httpClient, httpRequest, ctx.apiKey)) {
             is HttpExecutionResult.Failure -> LlmOutcome.Failure(exec.error)
             is HttpExecutionResult.Success -> parseChatCompletionBody(
                 rawBody = exec.body,
@@ -281,8 +281,10 @@ class OpenAiCompatibleClient(
             add(
                 buildJsonObject {
                     put("role", msg.role.wireValue)
-                    if (msg.parts.size == 1 && msg.parts[0] is ChatContentPart.Text) {
-                        put("content", (msg.parts[0] as ChatContentPart.Text).text)
+                    val allText = msg.parts.isNotEmpty() && msg.parts.all { it is ChatContentPart.Text }
+                    if (allText) {
+                        val merged = msg.parts.joinToString("\n") { (it as ChatContentPart.Text).text }
+                        put("content", merged)
                     } else {
                         put("content", buildContentPartsArray(msg.parts))
                     }

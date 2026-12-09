@@ -2,6 +2,7 @@ package com.phoneuse.agent.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -69,8 +72,9 @@ enum class AppDestination {
 
 /**
  * 方案 A（对话优先 + 单一左侧抽屉）根导航壳：
- * - 仅在聊天主页且无弹窗时开启左侧边缘滑动呼出抽屉（`gesturesEnabled` 防冲突）；
- * - 全局严格订阅三大 ViewModel 只读 `StateFlow`，严禁在 UI 层直接调用底层服务或网络。
+ * - 对标 MChat 左侧抽屉圆角与配色；
+ * - 全链路接入 `BackHandler`：弹窗/Sheet -> 左侧抽屉 -> 二级页面返回上一页 -> 聊天主页交还系统；
+ * - 全局严格订阅三大 ViewModel 只读 `StateFlow`。
  */
 @Composable
 fun PhoneUseAppRoot(
@@ -87,7 +91,44 @@ fun PhoneUseAppRoot(
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+        val navigator = remember { AppBackNavigator(AppDestination.CHAT) }
         var currentDestination by remember { mutableStateOf(AppDestination.CHAT) }
+
+        fun navigateTo(dest: AppDestination) {
+            navigator.navigateTo(dest)
+            currentDestination = navigator.currentDestination
+        }
+
+        fun navigateBack() {
+            currentDestination = navigator.popToPrevious()
+        }
+
+        val hasRootOverlay = chatState.pendingTurboConfirmation || chatState.pendingApproval != null
+        val isDrawerOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+
+        BackHandler(
+            enabled = navigator.shouldInterceptSystemBack(
+                hasOpenOverlay = hasRootOverlay,
+                isDrawerOpen = isDrawerOpen
+            )
+        ) {
+            when (
+                val action = navigator.resolveSystemBack(
+                    hasOpenOverlay = hasRootOverlay,
+                    isDrawerOpen = isDrawerOpen
+                )
+            ) {
+                BackAction.DismissOverlay -> {
+                    when {
+                        chatState.pendingTurboConfirmation -> chatViewModel.dismissTurboConfirmation()
+                        chatState.pendingApproval != null -> chatViewModel.denyPending("用户按返回键取消审批")
+                    }
+                }
+                BackAction.CloseDrawer -> scope.launch { drawerState.close() }
+                is BackAction.NavigateTo -> currentDestination = action.destination
+                BackAction.PassToSystem -> Unit
+            }
+        }
 
         val allowDrawerGesture = currentDestination == AppDestination.CHAT &&
             chatState.pendingApproval == null &&
@@ -98,52 +139,76 @@ fun PhoneUseAppRoot(
             gesturesEnabled = allowDrawerGesture,
             drawerContent = {
                 ModalDrawerSheet(
-                    drawerContainerColor = palette.background,
+                    drawerContainerColor = palette.drawerBackground,
                     drawerContentColor = palette.textPrimary,
-                    modifier = Modifier.width(292.dp).fillMaxHeight()
+                    drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+                    modifier = Modifier
+                        .width(304.dp)
+                        .fillMaxHeight()
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxSize().padding(14.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Phone Use",
+                                color = palette.textPrimary,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = chatState.activePlannerModel?.modelId ?: "未绑定模型",
+                                color = palette.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
                         MonochromePrimaryButton(
                             text = "+ 新建对话",
                             onClick = {
                                 chatViewModel.createNewSession()
-                                currentDestination = AppDestination.CHAT
+                                navigateTo(AppDestination.CHAT)
                                 scope.launch { drawerState.close() }
                             },
-                            modifier = Modifier.fillMaxWidth().height(42.dp)
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
                         )
 
                         Text(
                             text = "历史会话",
                             color = palette.textSecondary,
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(top = 4.dp)
+                            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
                         )
 
                         LazyColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             items(chatState.sessions, key = { it.sessionId }) { session ->
                                 val selected = session.sessionId == chatState.activeSessionId
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) palette.surface else palette.background)
-                                        .let {
-                                            if (selected) it.border(1.dp, palette.hairline, RoundedCornerShape(10.dp)) else it
-                                        }
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) palette.sidebarSelected else palette.drawerBackground)
                                         .clickable {
                                             chatViewModel.selectSession(session.sessionId)
-                                            currentDestination = AppDestination.CHAT
+                                            navigateTo(AppDestination.CHAT)
                                             scope.launch { drawerState.close() }
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -151,16 +216,20 @@ fun PhoneUseAppRoot(
                                         Text(
                                             text = session.title,
                                             color = palette.textPrimary,
-                                            fontSize = 13.sp,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text(
-                                            text = session.lastStatus.name,
-                                            color = palette.textSecondary,
-                                            fontSize = 10.sp
-                                        )
+                                        if (session.lastStatus.name != "IDLE") {
+                                            Text(
+                                                text = session.lastStatus.name,
+                                                color = palette.textSecondary,
+                                                fontSize = 10.5.sp
+                                            )
+                                        }
                                     }
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Icon(
                                         imageVector = AppIcons.Delete,
                                         contentDescription = "删除会话",
@@ -173,33 +242,35 @@ fun PhoneUseAppRoot(
                             }
                         }
 
-                        HorizontalDivider(color = palette.hairline)
+                        HorizontalDivider(thickness = 0.8.dp, color = palette.hairline)
 
-                        DrawerShortcutRow(
-                            icon = AppIcons.Bolt,
-                            label = "技能管理（学习通 / U校园 / 打卡）",
-                            onClick = {
-                                currentDestination = AppDestination.SKILLS
-                                scope.launch { drawerState.close() }
-                            }
-                        )
-                        DrawerShortcutRow(
-                            icon = AppIcons.Shield,
-                            label = "荣耀 / 红米权限体检",
-                            onClick = {
-                                permissionsViewModel.refresh()
-                                currentDestination = AppDestination.PERMISSIONS
-                                scope.launch { drawerState.close() }
-                            }
-                        )
-                        DrawerShortcutRow(
-                            icon = AppIcons.Tune,
-                            label = "模型路由与安全设置",
-                            onClick = {
-                                currentDestination = AppDestination.PROVIDER_SETTINGS
-                                scope.launch { drawerState.close() }
-                            }
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            DrawerShortcutRow(
+                                icon = AppIcons.Bolt,
+                                label = "技能管理（学习通 / U校园 / 打卡）",
+                                onClick = {
+                                    navigateTo(AppDestination.SKILLS)
+                                    scope.launch { drawerState.close() }
+                                }
+                            )
+                            DrawerShortcutRow(
+                                icon = AppIcons.Shield,
+                                label = "荣耀 / 红米权限体检",
+                                onClick = {
+                                    permissionsViewModel.refresh()
+                                    navigateTo(AppDestination.PERMISSIONS)
+                                    scope.launch { drawerState.close() }
+                                }
+                            )
+                            DrawerShortcutRow(
+                                icon = AppIcons.Tune,
+                                label = "模型路由与安全设置",
+                                onClick = {
+                                    navigateTo(AppDestination.PROVIDER_SETTINGS)
+                                    scope.launch { drawerState.close() }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -240,13 +311,17 @@ fun PhoneUseAppRoot(
                         onSttReleased = chatViewModel::onSttTriggerReleased,
                         onClearSttNotice = chatViewModel::clearSttNotice,
                         onClearError = chatViewModel::clearError,
-                        onOpenSkillsScreen = { currentDestination = AppDestination.SKILLS },
-                        onOpenProviderSettings = { currentDestination = AppDestination.PROVIDER_SETTINGS }
+                        onOpenSkillsScreen = { navigateTo(AppDestination.SKILLS) },
+                        onOpenProviderSettings = { navigateTo(AppDestination.PROVIDER_SETTINGS) },
+                        onOpenPermissionsScreen = {
+                            permissionsViewModel.refresh()
+                            navigateTo(AppDestination.PERMISSIONS)
+                        }
                     )
 
                     AppDestination.SKILLS -> SkillsScreen(
                         skills = chatState.allSkills,
-                        onBack = { currentDestination = AppDestination.CHAT },
+                        onBack = { navigateBack() },
                         onToggleSkill = chatViewModel::setSkillEnabled,
                         onUpdateSkillMarkdown = chatViewModel::updateSkillMarkdown,
                         onTriggerSkill = chatViewModel::triggerSkill
@@ -254,7 +329,7 @@ fun PhoneUseAppRoot(
 
                     AppDestination.PERMISSIONS -> PermissionsScreen(
                         uiState = permissionsState,
-                        onBack = { currentDestination = AppDestination.CHAT },
+                        onBack = { navigateBack() },
                         onRefresh = permissionsViewModel::refresh,
                         onOpenSettings = permissionsViewModel::openSettings,
                         onRestoreAccessibilityViaShizuku = permissionsViewModel::restoreAccessibilityViaShizuku
@@ -262,22 +337,23 @@ fun PhoneUseAppRoot(
 
                     AppDestination.PROVIDER_SETTINGS -> ProviderSettingsScreen(
                         uiState = settingsState,
-                        onBack = { currentDestination = AppDestination.CHAT },
+                        onBack = { navigateBack() },
                         onSaveProvider = settingsViewModel::saveProvider,
                         onDeleteProvider = settingsViewModel::deleteProvider,
                         onSaveModelProfile = settingsViewModel::saveModelProfile,
                         onDeleteModelProfile = settingsViewModel::deleteModelProfile,
                         onFetchModels = settingsViewModel::fetchModels,
                         onTestConnection = settingsViewModel::testConnection,
+                        onQuickBindModel = settingsViewModel::quickBindModel,
                         onGenerateExportPayload = settingsViewModel::generateExportPayload,
                         onImportConfig = settingsViewModel::importConfig,
-                        onOpenSafetySettings = { currentDestination = AppDestination.SAFETY_AND_TRIGGERS },
+                        onOpenSafetySettings = { navigateTo(AppDestination.SAFETY_AND_TRIGGERS) },
                         onClearError = settingsViewModel::clearError
                     )
 
                     AppDestination.SAFETY_AND_TRIGGERS -> SafetyAndTriggerSettingsScreen(
                         uiState = settingsState,
-                        onBack = { currentDestination = AppDestination.PROVIDER_SETTINGS },
+                        onBack = { navigateBack() },
                         onUpdateApprovalCategories = settingsViewModel::updateApprovalCategories,
                         onAddForbiddenPackage = settingsViewModel::addForbiddenPackage,
                         onRemoveForbiddenPackage = settingsViewModel::removeForbiddenPackage,
@@ -309,13 +385,20 @@ private fun DrawerShortcutRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(label, color = palette.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(icon, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(19.dp))
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = label,
+            color = palette.textPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

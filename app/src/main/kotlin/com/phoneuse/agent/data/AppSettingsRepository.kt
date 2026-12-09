@@ -3,11 +3,14 @@ package com.phoneuse.agent.data
 import com.phoneuse.agent.contract.ActionCategory
 import com.phoneuse.agent.contract.SafetyMode
 import com.phoneuse.agent.contract.SafetyPolicy
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -15,7 +18,8 @@ import java.io.File
  */
 class AppSettingsRepository(
     storageFile: File,
-    private val onPolicyChanged: (SafetyPolicy) -> Unit = {}
+    private val onPolicyChanged: (SafetyPolicy) -> Unit = {},
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val store = AtomicJsonStore(storageFile)
     private val mutex = Mutex()
@@ -64,7 +68,9 @@ class AppSettingsRepository(
             val nextData = _settingsFlow.value.copy(
                 safetyPolicy = PersistedSafetyPolicy.fromContract(updatedPolicy)
             )
-            store.write(AppSettingsData.serializer(), nextData)
+            withContext(ioDispatcher) {
+                store.write(AppSettingsData.serializer(), nextData)
+            }
             _settingsFlow.value = nextData
             _safetyPolicyFlow.value = updatedPolicy
         }
@@ -75,7 +81,9 @@ class AppSettingsRepository(
         mutex.withLock {
             val nextPrefs = transform(_uiPreferencesFlow.value)
             val nextData = _settingsFlow.value.copy(uiPreferences = nextPrefs)
-            store.write(AppSettingsData.serializer(), nextData)
+            withContext(ioDispatcher) {
+                store.write(AppSettingsData.serializer(), nextData)
+            }
             _settingsFlow.value = nextData
             _uiPreferencesFlow.value = nextPrefs
         }
@@ -90,7 +98,9 @@ class AppSettingsRepository(
                 current.disabledSkillIds + skillId
             }
             val nextData = current.copy(disabledSkillIds = nextDisabled)
-            store.write(AppSettingsData.serializer(), nextData)
+            withContext(ioDispatcher) {
+                store.write(AppSettingsData.serializer(), nextData)
+            }
             _settingsFlow.value = nextData
             _skillsFlow.value = PresetSkillsCatalog.resolveAll(nextData.disabledSkillIds, nextData.customSkillBodies)
         }
@@ -105,7 +115,9 @@ class AppSettingsRepository(
                 put(skillId, trimmed)
             }
             val nextData = current.copy(customSkillBodies = nextBodies)
-            store.write(AppSettingsData.serializer(), nextData)
+            withContext(ioDispatcher) {
+                store.write(AppSettingsData.serializer(), nextData)
+            }
             _settingsFlow.value = nextData
             _skillsFlow.value = PresetSkillsCatalog.resolveAll(nextData.disabledSkillIds, nextData.customSkillBodies)
         }

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.phoneuse.agent.contract.ActionCategory
 import com.phoneuse.agent.contract.ModelProfile
+import com.phoneuse.agent.contract.ModelRole
 import com.phoneuse.agent.contract.ProviderConfig
 import com.phoneuse.agent.contract.SafetyPolicy
 import com.phoneuse.agent.data.UiPreferences
@@ -12,6 +13,7 @@ import com.phoneuse.agent.engine.llm.ConnectionTestResult
 import com.phoneuse.agent.engine.llm.ExportMode
 import com.phoneuse.agent.engine.llm.ImportConflictPolicy
 import com.phoneuse.agent.engine.llm.ImportResult
+import com.phoneuse.agent.engine.llm.LlmError
 import com.phoneuse.agent.engine.llm.ProviderPresetId
 import com.phoneuse.agent.engine.llm.ProviderPresetTemplate
 import com.phoneuse.agent.engine.llm.ProviderPresets
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class SettingsUiState(
     val presets: List<ProviderPresetTemplate> = ProviderPresets.all,
@@ -30,6 +33,7 @@ data class SettingsUiState(
     val safetyPolicy: SafetyPolicy = SafetyPolicy(),
     val uiPreferences: UiPreferences = UiPreferences(),
     val fetchedModels: List<RemoteModelInfo> = emptyList(),
+    val lastFetchedProviderId: String? = null,
     val lastConnectionTest: ConnectionTestResult? = null,
     val lastExportPayload: String? = null,
     val lastImportResult: ImportResult? = null,
@@ -45,6 +49,7 @@ class SettingsViewModel(
 ) : ViewModel() {
 
     private val fetchedModelsFlow = MutableStateFlow<List<RemoteModelInfo>>(emptyList())
+    private val lastFetchedProviderIdFlow = MutableStateFlow<String?>(null)
     private val lastConnectionTestFlow = MutableStateFlow<ConnectionTestResult?>(null)
     private val lastExportPayloadFlow = MutableStateFlow<String?>(null)
     private val lastImportResultFlow = MutableStateFlow<ImportResult?>(null)
@@ -68,15 +73,15 @@ class SettingsViewModel(
 
             val opSlice = combine(
                 fetchedModelsFlow,
+                lastFetchedProviderIdFlow,
                 lastConnectionTestFlow,
                 lastExportPayloadFlow,
-                lastImportResultFlow,
-                isBusyFlow
-            ) { fetched, connTest, exportPayload, importRes, busy ->
-                OpSlice(fetched, connTest, exportPayload, importRes, busy)
+                lastImportResultFlow
+            ) { fetched, fetchedProviderId, connTest, exportPayload, importRes ->
+                OpSlice(fetched, fetchedProviderId, connTest, exportPayload, importRes)
             }
 
-            combine(dataSlice, opSlice, errorMessageFlow) { data, op, err ->
+            combine(dataSlice, opSlice, isBusyFlow, errorMessageFlow) { data, op, busy, err ->
                 SettingsUiState(
                     presets = ProviderPresets.all,
                     providers = data.providers,
@@ -85,10 +90,11 @@ class SettingsViewModel(
                     safetyPolicy = data.policy,
                     uiPreferences = data.prefs,
                     fetchedModels = op.fetched,
+                    lastFetchedProviderId = op.fetchedProviderId,
                     lastConnectionTest = op.connTest,
                     lastExportPayload = op.exportPayload,
                     lastImportResult = op.importRes,
-                    isBusy = op.busy,
+                    isBusy = busy,
                     errorMessage = err
                 )
             }.collect { next ->
@@ -160,12 +166,34 @@ class SettingsViewModel(
                 val result = container.providerConfigRepository.fetchModels(providerId)
                 if (result.success) {
                     fetchedModelsFlow.value = result.models
+                    lastFetchedProviderIdFlow.value = providerId
                 } else {
-                    errorMessageFlow.value = result.error?.toString() ?: "拉取 /models 失败"
+                    errorMessageFlow.value = result.error?.let(::formatLlmError) ?: "拉取 /models 失败"
                 }
             } finally {
                 isBusyFlow.value = false
             }
+        }
+    }
+
+    fun quickBindModel(providerId: String, modelId: String, role: ModelRole) {
+        val trimmed = modelId.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val existing = container.providerConfigRepository.modelsFlow.value
+                .firstOrNull { it.role == role && it.providerId == providerId && it.modelId == trimmed }
+            val topPriority = (container.providerConfigRepository.modelsFlow.value
+                .filter { it.role == role }
+                .maxOfOrNull { it.priority } ?: 90) + 10
+            val profile = existing?.copy(priority = topPriority) ?: ModelProfile(
+                id = "${role.name.lowercase()}_${UUID.randomUUID().toString().take(8)}",
+                providerId = providerId,
+                modelId = trimmed,
+                role = role,
+                supportsVision = role == ModelRole.VISION,
+                priority = topPriority
+            )
+            container.providerConfigRepository.saveModelProfile(profile)
         }
     }
 
@@ -177,7 +205,7 @@ class SettingsViewModel(
                 val result = container.providerConfigRepository.testConnection(providerId, preferredModelId)
                 lastConnectionTestFlow.value = result
                 if (!result.success) {
-                    errorMessageFlow.value = result.error?.toString() ?: "连通性测试失败"
+                    errorMessageFlow.value = result.error?.let(::formatLlmError) ?: "连通性测试失败"
                 }
             } finally {
                 isBusyFlow.value = false
@@ -262,11 +290,26 @@ class SettingsViewModel(
         val prefs: UiPreferences
     )
 
+    private fun formatLlmError(error: LlmError): String = when (error) {
+        is LlmError.HttpError -> when (error.statusCode) {
+            401 -> "HTTP 401 API Key 无效（${error.message}）"
+            403 -> "HTTP 403 拒绝访问（${error.message}）"
+            404 -> "HTTP 404 接口路径或模型不存在"
+            429 -> "HTTP 429 请求过于频繁或额度不足"
+            else -> "HTTP ${error.statusCode}: ${error.message}"
+        }
+        is LlmError.NetworkError -> if (error.isTimeout) "网络超时：${error.message}" else "网络错误(${error.causeName})：${error.message}"
+        is LlmError.InvalidConfig -> "配置无效：${error.message}"
+        is LlmError.MissingCredential -> "缺少 API Key：${error.message}"
+        is LlmError.ParseError -> "响应解析失败：${error.message}"
+        is LlmError.NoRouteAvailable -> "未绑定可用模型：${error.message}"
+    }
+
     private data class OpSlice(
         val fetched: List<RemoteModelInfo>,
+        val fetchedProviderId: String?,
         val connTest: ConnectionTestResult?,
         val exportPayload: String?,
-        val importRes: ImportResult?,
-        val busy: Boolean
+        val importRes: ImportResult?
     )
 }

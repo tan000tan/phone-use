@@ -149,12 +149,32 @@ class AndroidAccessibilityBackend(
     }
 
     override suspend fun launchApp(packageName: String): Boolean {
-        val launchIntent = appContext.packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pm = appContext.packageManager
+        val directIntent = pm.getLaunchIntentForPackage(packageName.trim())
+        val resolvedIntent = directIntent ?: run {
+            val installedEntries = queryLaunchableApps()
+            val resolvedPkg = AppPackageResolver.resolve(packageName, installedEntries)
+                ?: return false
+            pm.getLaunchIntentForPackage(resolvedPkg)
+        } ?: return false
+
+        resolvedIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
-            appContext.startActivity(launchIntent)
+            appContext.startActivity(resolvedIntent)
             true
         }.getOrDefault(false)
+    }
+
+    private fun queryLaunchableApps(): List<InstalledAppEntry> {
+        val pm = appContext.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return runCatching {
+            pm.queryIntentActivities(mainIntent, 0).mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                val label = info.loadLabel(pm)?.toString().orEmpty()
+                InstalledAppEntry(packageName = pkg, label = label)
+            }
+        }.getOrDefault(emptyList())
     }
 
     override suspend fun readClipboard(): String? {
