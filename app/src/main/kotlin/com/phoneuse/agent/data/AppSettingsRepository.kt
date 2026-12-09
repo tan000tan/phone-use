@@ -33,6 +33,11 @@ class AppSettingsRepository(
     private val _uiPreferencesFlow = MutableStateFlow(initialData.uiPreferences)
     val uiPreferencesFlow: StateFlow<UiPreferences> = _uiPreferencesFlow.asStateFlow()
 
+    private val _skillsFlow = MutableStateFlow(
+        PresetSkillsCatalog.resolveAll(initialData.disabledSkillIds, initialData.customSkillBodies)
+    )
+    val skillsFlow: StateFlow<List<PresetSkillEntry>> = _skillsFlow.asStateFlow()
+
     suspend fun updateSafetyMode(mode: SafetyMode) {
         updateSafetyPolicy { it.copy(mode = mode) }
     }
@@ -73,6 +78,36 @@ class AppSettingsRepository(
             store.write(AppSettingsData.serializer(), nextData)
             _settingsFlow.value = nextData
             _uiPreferencesFlow.value = nextPrefs
+        }
+    }
+
+    suspend fun setSkillEnabled(skillId: String, enabled: Boolean) {
+        mutex.withLock {
+            val current = _settingsFlow.value
+            val nextDisabled = if (enabled) {
+                current.disabledSkillIds - skillId
+            } else {
+                current.disabledSkillIds + skillId
+            }
+            val nextData = current.copy(disabledSkillIds = nextDisabled)
+            store.write(AppSettingsData.serializer(), nextData)
+            _settingsFlow.value = nextData
+            _skillsFlow.value = PresetSkillsCatalog.resolveAll(nextData.disabledSkillIds, nextData.customSkillBodies)
+        }
+    }
+
+    suspend fun updateSkillMarkdown(skillId: String, markdownBody: String) {
+        val trimmed = markdownBody.trim()
+        if (trimmed.isEmpty()) return
+        mutex.withLock {
+            val current = _settingsFlow.value
+            val nextBodies = current.customSkillBodies.toMutableMap().apply {
+                put(skillId, trimmed)
+            }
+            val nextData = current.copy(customSkillBodies = nextBodies)
+            store.write(AppSettingsData.serializer(), nextData)
+            _settingsFlow.value = nextData
+            _skillsFlow.value = PresetSkillsCatalog.resolveAll(nextData.disabledSkillIds, nextData.customSkillBodies)
         }
     }
 }

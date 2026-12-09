@@ -3,25 +3,62 @@ package com.phoneuse.agent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.phoneuse.agent.di.createDevicePermissionInspector
+import com.phoneuse.agent.di.createRomSettingsNavigator
+import com.phoneuse.agent.state.ChatSessionViewModel
+import com.phoneuse.agent.state.PermissionsViewModel
+import com.phoneuse.agent.state.SettingsViewModel
+import com.phoneuse.agent.ui.PhoneUseAppRoot
 
 /**
- * M8a 极简壳入口：仅验证全局装配容器 [PhoneUseApplication.container] 就绪；
- * 正式纯黑白极简 Compose 界面将在 M8b 严格按 `UI_SPEC.md` 替换实现。
+ * Phone Use 主宿主 Activity：
+ * 严格遵循 `ARCHITECTURE.md` UI 隔离规范，仅向 Compose 根壳注入三大 `ViewModel`。
  */
 class MainActivity : ComponentActivity() {
+
+    private val container by lazy { (application as PhoneUseApplication).container }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val appContainer = (application as PhoneUseApplication).container
-        val modeLabel = appContainer.appSettingsRepository.safetyPolicyFlow.value.mode.name
-        setContent {
-            MaterialTheme {
-                Surface {
-                    Text(text = "Phone Use M8a Ready ($modeLabel)")
-                }
+
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = when (modelClass) {
+                ChatSessionViewModel::class.java -> ChatSessionViewModel(container) as T
+                SettingsViewModel::class.java -> SettingsViewModel(container) as T
+                PermissionsViewModel::class.java -> PermissionsViewModel(
+                    container = container,
+                    inspector = createDevicePermissionInspector(applicationContext, container),
+                    navigator = createRomSettingsNavigator(applicationContext),
+                    packageName = packageName
+                ) as T
+                else -> error("Unknown ViewModel class: ${modelClass.name}")
             }
         }
+
+        val provider = ViewModelProvider(this, factory)
+        val chatViewModel = provider[ChatSessionViewModel::class.java]
+        val settingsViewModel = provider[SettingsViewModel::class.java]
+        val permissionsViewModel = provider[PermissionsViewModel::class.java]
+
+        setContent {
+            PhoneUseAppRoot(
+                chatViewModel = chatViewModel,
+                settingsViewModel = settingsViewModel,
+                permissionsViewModel = permissionsViewModel
+            )
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        container.isMainActivityForeground.value = true
+    }
+
+    override fun onStop() {
+        container.isMainActivityForeground.value = false
+        super.onStop()
     }
 }

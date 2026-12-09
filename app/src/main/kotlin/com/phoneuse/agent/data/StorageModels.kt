@@ -97,7 +97,9 @@ data class PersistedSafetyPolicy(
 @Serializable
 data class AppSettingsData(
     val safetyPolicy: PersistedSafetyPolicy = PersistedSafetyPolicy(),
-    val uiPreferences: UiPreferences = UiPreferences()
+    val uiPreferences: UiPreferences = UiPreferences(),
+    val disabledSkillIds: Set<String> = emptySet(),
+    val customSkillBodies: Map<String, String> = emptyMap()
 )
 
 /**

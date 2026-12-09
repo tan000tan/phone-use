@@ -98,7 +98,9 @@ data class PendingApprovalUiModel(
     val request: ApprovalRequest,
     val canExemptCategoryForSession: Boolean,
     val timeoutSeconds: Int = 60,
-    val screenshotPath: String? = null
+    val screenshotPath: String? = null,
+    val targetPackageName: String = "",
+    val isSecureWindow: Boolean = false
 )
 
 /**
@@ -139,6 +141,7 @@ class PhoneUseAppContainer(
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 ) {
     val overlayStateStore = OverlayStateStore()
+    val isMainActivityForeground = MutableStateFlow(false)
 
     @Volatile
     var snapshotContextOverride: ControlSnapshotContext? = null
@@ -279,7 +282,9 @@ class PhoneUseAppContainer(
         _pendingApprovalFlow.value = PendingApprovalUiModel(
             request = request,
             canExemptCategoryForSession = canExempt && latestSnap?.isSecureFlag != true,
-            screenshotPath = latestSnap?.annotatedScreenshotPath
+            screenshotPath = latestSnap?.annotatedScreenshotPath,
+            targetPackageName = latestSnap?.packageName.orEmpty(),
+            isSecureWindow = latestSnap?.isSecureFlag == true
         )
         try {
             when (val outcome = safetyGatekeeper.approvalCoordinator.awaitApproval(request.requestId)) {

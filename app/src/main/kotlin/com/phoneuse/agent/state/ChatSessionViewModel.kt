@@ -11,6 +11,8 @@ import com.phoneuse.agent.data.ChatMessageRecord
 import com.phoneuse.agent.data.ChatSender
 import com.phoneuse.agent.data.ChatSessionRecord
 import com.phoneuse.agent.data.ChatTraceRecord
+import com.phoneuse.agent.data.PresetSkillEntry
+import com.phoneuse.agent.data.UiPreferences
 import com.phoneuse.agent.di.PendingApprovalUiModel
 import com.phoneuse.agent.di.PhoneUseAppContainer
 import com.phoneuse.agent.engine.llm.ChatContentPart
@@ -41,7 +43,12 @@ data class ChatUiState(
     val pendingApproval: PendingApprovalUiModel? = null,
     val isOverlayEnabled: Boolean = false,
     val streamingMessageId: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val enabledSkills: List<PresetSkillEntry> = emptyList(),
+    val allSkills: List<PresetSkillEntry> = emptyList(),
+    val uiPreferences: UiPreferences = UiPreferences(),
+    val hasConfiguredStt: Boolean = false,
+    val sttNoticeMessage: String? = null
 )
 
 /**
@@ -57,6 +64,7 @@ class ChatSessionViewModel(
     private val pendingTurboConfirmationFlow = MutableStateFlow(false)
     private val streamingMessageIdFlow = MutableStateFlow<String?>(null)
     private val errorMessageFlow = MutableStateFlow<String?>(null)
+    private val sttNoticeMessageFlow = MutableStateFlow<String?>(null)
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -220,9 +228,44 @@ class ChatSessionViewModel(
             container.taskSessionController.start(
                 taskId = sessionId,
                 goal = trimmed,
-                policy = container.appSettingsRepository.safetyPolicyFlow.value
+                policy = container.appSettingsRepository.safetyPolicyFlow.value,
+                activeSkills = container.appSettingsRepository.skillsFlow.value
+                    .map { it.manifest }
+                    .filter { it.enabled }
             )
         }
+    }
+
+    fun triggerSkill(skill: PresetSkillEntry) {
+        startAgentTask(skill.defaultGoalTemplate)
+    }
+
+    fun setSkillEnabled(skillId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            container.appSettingsRepository.setSkillEnabled(skillId, enabled)
+        }
+    }
+
+    fun updateSkillMarkdown(skillId: String, markdownBody: String) {
+        viewModelScope.launch {
+            container.appSettingsRepository.updateSkillMarkdown(skillId, markdownBody)
+        }
+    }
+
+    fun onSttTriggerReleased(cancelled: Boolean) {
+        if (cancelled) {
+            sttNoticeMessageFlow.value = null
+            return
+        }
+        sttNoticeMessageFlow.value = if (_uiState.value.hasConfiguredStt) {
+            "P0 阶段端侧语音录制将在 P1（M12）接入，请暂用文字或系统输入法语音转写。"
+        } else {
+            "尚未配置 STT 模型，且录音链路将在 P1（M12）接入，请先在「模型与安全设置」绑定 STT 或使用文本输入。"
+        }
+    }
+
+    fun clearSttNotice() {
+        sttNoticeMessageFlow.value = null
     }
 
     fun stopStreamingOrTask() {
@@ -298,7 +341,8 @@ class ChatSessionViewModel(
                 val activeMessages = sessions.firstOrNull { it.sessionId == resolvedSessionId }?.messages.orEmpty()
                 val planners = models.filter { it.role == ModelRole.PLANNER }.sortedByDescending { it.priority }
                 val activePlanner = planners.firstOrNull { it.id == selectedPlannerId } ?: planners.firstOrNull()
-                BaseSlice(sessions, resolvedSessionId, activeMessages, planners, activePlanner, policy.mode)
+                val hasStt = models.any { it.role == ModelRole.STT }
+                BaseSlice(sessions, resolvedSessionId, activeMessages, planners, activePlanner, policy.mode, hasStt)
             }
 
             val runtimeFlow = combine(
@@ -311,7 +355,16 @@ class ChatSessionViewModel(
                 RuntimeSlice(pendingTurbo, taskState, pendingApproval, overlayState.isOverlayEnabled, streamingId)
             }
 
-            combine(baseFlow, runtimeFlow, errorMessageFlow) { base, runtime, err ->
+            val extrasFlow = combine(
+                container.appSettingsRepository.skillsFlow,
+                container.appSettingsRepository.uiPreferencesFlow,
+                errorMessageFlow,
+                sttNoticeMessageFlow
+            ) { skills, prefs, err, sttNotice ->
+                ExtrasSlice(skills, prefs, err, sttNotice)
+            }
+
+            combine(baseFlow, runtimeFlow, extrasFlow) { base, runtime, extras ->
                 ChatUiState(
                     sessions = base.sessions,
                     activeSessionId = base.activeSessionId,
@@ -324,7 +377,12 @@ class ChatSessionViewModel(
                     pendingApproval = runtime.pendingApproval,
                     isOverlayEnabled = runtime.isOverlayEnabled,
                     streamingMessageId = runtime.streamingId,
-                    errorMessage = err
+                    errorMessage = extras.errorMessage,
+                    enabledSkills = extras.skills.filter { it.manifest.enabled },
+                    allSkills = extras.skills,
+                    uiPreferences = extras.uiPreferences,
+                    hasConfiguredStt = base.hasStt,
+                    sttNoticeMessage = extras.sttNoticeMessage
                 )
             }.collect { next ->
                 _uiState.value = next
@@ -412,8 +470,25 @@ class ChatSessionViewModel(
         val messages: List<ChatMessageRecord>,
         val planners: List<ModelProfile>,
         val activePlanner: ModelProfile?,
-        val safetyMode: SafetyMode
+        val safetyMode: SafetyMode,
+        val hasStt: Boolean
     )
+
+    private data class ExtrasSlice(
+        val skills: List<PresetSkillEntry>,
+        val uiPreferences: UiPreferences,
+        val errorMessage: String?,
+        val sttNoticeMessage: String?
+    )
+
+    fun deleteSession(sessionId: String) {
+        viewModelScope.launch {
+            container.chatSessionRepository.deleteSession(sessionId)
+            if (selectedSessionIdFlow.value == sessionId) {
+                selectedSessionIdFlow.value = null
+            }
+        }
+    }
 
     private data class RuntimeSlice(
         val pendingTurbo: Boolean,

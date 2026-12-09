@@ -249,6 +249,11 @@ class SettingsViewModel(
         errorMessageFlow.value = null
     }
 
+    suspend fun generateExportPayload(mode: ExportMode, passphrase: String? = null): String =
+        container.providerConfigRepository.exportConfig(mode, passphrase).also {
+            lastExportPayloadFlow.value = it
+        }
+
     private data class DataSlice(
         val providers: List<ProviderConfig>,
         val models: List<ModelProfile>,

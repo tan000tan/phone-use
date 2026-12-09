@@ -10,7 +10,9 @@
     <application
         android:name=".PhoneUseApplication"
         android:allowBackup="false"
-        android:label="@string/app_name">
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round">
 
         <activity
             android:name=".MainActivity"
