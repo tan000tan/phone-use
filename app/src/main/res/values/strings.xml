@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Phone Use</string>
+    <string name="accessibility_service_label">Phone Use 无障碍助手</string>
+    <string name="accessibility_service_description">用于读取界面结构、执行受安全门禁保护的点击输入手势以及监听运行期物理按键急停。</string>
 </resources>
