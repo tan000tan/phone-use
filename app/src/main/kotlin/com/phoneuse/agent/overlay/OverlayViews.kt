@@ -46,22 +46,22 @@ internal data class OverlayPalette(
     companion object {
         fun forDark(isDark: Boolean): OverlayPalette = if (isDark) {
             OverlayPalette(
-                bg = 0xF0141414.toInt(),
-                surface = 0xFF1F1F1F.toInt(),
-                hairline = 0xFF2A2A2A.toInt(),
-                textPrimary = Color.WHITE,
-                textSecondary = 0xFF9CA3AF.toInt(),
-                primaryActionBg = Color.WHITE,
-                primaryActionFg = Color.BLACK
+                bg = 0xF0212121.toInt(),
+                surface = 0xFF2F2F2F.toInt(),
+                hairline = 0xFF383838.toInt(),
+                textPrimary = 0xFFECECEC.toInt(),
+                textSecondary = 0xFFB4B4B4.toInt(),
+                primaryActionBg = 0xFF8F73FF.toInt(),
+                primaryActionFg = Color.WHITE
             )
         } else {
             OverlayPalette(
                 bg = 0xF5FFFFFF.toInt(),
-                surface = 0xFFF7F7F8.toInt(),
+                surface = 0xFFF4F4F4.toInt(),
                 hairline = 0xFFE5E5E5.toInt(),
                 textPrimary = 0xFF0D0D0D.toInt(),
-                textSecondary = 0xFF6B7280.toInt(),
-                primaryActionBg = 0xFF0D0D0D.toInt(),
+                textSecondary = 0xFF676767.toInt(),
+                primaryActionBg = 0xFF7C5CFF.toInt(),
                 primaryActionFg = Color.WHITE
             )
         }

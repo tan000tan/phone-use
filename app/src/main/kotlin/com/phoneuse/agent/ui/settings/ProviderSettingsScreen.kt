@@ -24,19 +24,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,12 +57,12 @@ import com.phoneuse.agent.contract.ProviderConfig
 import com.phoneuse.agent.engine.llm.ExportMode
 import com.phoneuse.agent.engine.llm.ImportConflictPolicy
 import com.phoneuse.agent.engine.llm.ProviderPresetId
+import com.phoneuse.agent.engine.llm.ProviderPresets
 import com.phoneuse.agent.state.SettingsUiState
 import com.phoneuse.agent.ui.components.HairlineCard
+import com.phoneuse.agent.ui.components.MChatPrimaryButton
 import com.phoneuse.agent.ui.components.MonochromeOutlinedButton
-import com.phoneuse.agent.ui.components.MonochromePrimaryButton
 import com.phoneuse.agent.ui.components.SecondaryPageTopBar
-import com.phoneuse.agent.ui.components.SectionHeaderRow
 import com.phoneuse.agent.ui.theme.AppIcons
 import com.phoneuse.agent.ui.theme.LocalPhoneUsePalette
 import kotlinx.coroutines.launch
@@ -69,13 +70,44 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 
 /**
- * 第 5 页：API 服务商、模型角色绑定与双机本地配置互导页（严格对齐 UI_SPEC.md 第六章）。
+ * 纯 Kotlin 辅助判定：检测当前模型名是否不在拉取到的列表里并给出首选替换模型。
+ */
+object SingleApiModelHelper {
+    fun findSuggestedReplacement(
+        currentModelId: String,
+        fetchedModelIds: List<String>
+    ): String? {
+        if (fetchedModelIds.isEmpty()) return null
+        val trimmed = currentModelId.trim()
+        if (trimmed.isNotEmpty() && fetchedModelIds.any { it == trimmed }) return null
+        return fetchedModelIds.first()
+    }
+}
+
+/**
+ * API 与模型配置页（单 API 极简优先 + 默认折叠高级多角色分流/双机互导）：
+ * - 默认仅展示单一主配置卡：预设快速填充 / Base URL / API Key / 模型名称（支持一键拉取与不匹配提醒）/ 保存并测试；
+ * - 保存后自动同步绑定至 `PLANNER`、`VISION`、`FAST`，无需任何额外绑定按钮即可立即可用；
+ * - 多 Provider、分角色独立绑定与双机本地互导统一折叠在底部「高级配置」内。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProviderSettingsScreen(
     uiState: SettingsUiState,
     onBack: () -> Unit,
+    onSaveSingleApiAndTest: (
+        providerId: String,
+        providerName: String,
+        baseUrl: String,
+        rawApiKey: String?,
+        modelId: String
+    ) -> Unit,
+    onFetchModelsForDraft: (
+        providerId: String,
+        providerName: String,
+        baseUrl: String,
+        rawApiKey: String?
+    ) -> Unit,
     onSaveProvider: (ProviderConfig, String?) -> Unit,
     onDeleteProvider: (String) -> Unit,
     onSaveModelProfile: (ModelProfile) -> Unit,
@@ -85,17 +117,44 @@ fun ProviderSettingsScreen(
     onQuickBindModel: (String, String, ModelRole) -> Unit,
     onGenerateExportPayload: suspend (ExportMode, String?) -> String,
     onImportConfig: (String, String?, ImportConflictPolicy) -> Unit,
-    onOpenSafetySettings: () -> Unit,
     onClearError: () -> Unit
 ) {
     val palette = LocalPhoneUsePalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val primaryProvider = uiState.providers.firstOrNull()
+    val primaryPlanner = uiState.models
+        .filter { it.role == ModelRole.PLANNER }
+        .maxByOrNull { it.priority }
+    val defaultPreset = remember { ProviderPresets.find(ProviderPresetId.DEEPSEEK) }
+
+    val primaryProviderId = primaryProvider?.id ?: "prov_primary"
+    var selectedPresetId by remember { mutableStateOf(ProviderPresetId.DEEPSEEK) }
+    var providerName by remember { mutableStateOf(primaryProvider?.name ?: defaultPreset.displayName) }
+    var baseUrl by remember { mutableStateOf(primaryProvider?.baseUrl ?: defaultPreset.defaultBaseUrl) }
+    var apiKeyInput by remember { mutableStateOf("") }
+    var modelName by remember { mutableStateOf(primaryPlanner?.modelId ?: defaultPreset.defaultModelId) }
+    var initializedFromRepo by remember { mutableStateOf(primaryProvider != null || primaryPlanner != null) }
+
+    LaunchedEffect(primaryProvider?.id, primaryProvider?.baseUrl, primaryPlanner?.modelId) {
+        if (!initializedFromRepo && (primaryProvider != null || primaryPlanner != null)) {
+            primaryProvider?.let {
+                providerName = it.name
+                baseUrl = it.baseUrl
+            }
+            primaryPlanner?.let {
+                modelName = it.modelId
+            }
+            initializedFromRepo = true
+        }
+    }
+
+    var advancedExpanded by remember { mutableStateOf(false) }
+    var embeddingExpanded by remember { mutableStateOf(false) }
     var editingProvider by remember { mutableStateOf<ProviderConfig?>(null) }
     var showAddProviderDialog by remember { mutableStateOf(false) }
     var bindingRoleTarget by remember { mutableStateOf<ModelRole?>(null) }
-    var embeddingExpanded by remember { mutableStateOf(false) }
 
     var pendingExportMode by remember { mutableStateOf<ExportMode?>(null) }
     var pendingExportPassphrase by remember { mutableStateOf<String?>(null) }
@@ -202,10 +261,11 @@ fun ProviderSettingsScreen(
         AlertDialog(
             onDismissRequest = { showExportPassphraseDialog = false },
             containerColor = palette.card,
-            title = { Text("设置本地加密口令", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("设置本地加密口令", color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("将使用 PBKDF2 + Tink AES-GCM 对包含完整 API Key 的配置加密打包，仅在目标机输入相同口令时还原。", color = palette.textSecondary, fontSize = 12.sp)
+                    Text("将使用 PBKDF2 + Tink AES-GCM 对包含完整 API Key 的配置加密打包。", color = palette.textSecondary, fontSize = 12.5.sp)
                     OutlinedTextField(
                         value = passphrase,
                         onValueChange = { passphrase = it },
@@ -226,7 +286,7 @@ fun ProviderSettingsScreen(
                         safCreateDocLauncher.launch("phone-use-encrypted-config.json")
                     }
                 ) {
-                    Text("选择保存位置", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("选择保存位置", color = palette.accent, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -247,7 +307,8 @@ fun ProviderSettingsScreen(
                 pendingImportPayload = null
             },
             containerColor = palette.card,
-            title = { Text("导入双机配置文件", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("导入双机配置文件", color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (looksEncrypted) {
@@ -260,7 +321,7 @@ fun ProviderSettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else {
-                        Text("检测到脱敏配置文件（不含 API Key），导入后需手动补填密钥。", color = palette.textSecondary, fontSize = 12.sp)
+                        Text("检测到脱敏配置文件（不含 API Key），导入后需补填密钥。", color = palette.textSecondary, fontSize = 12.5.sp)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
@@ -272,7 +333,7 @@ fun ProviderSettingsScreen(
                                 onClick = { conflictPolicy = policy },
                                 label = { Text(label, fontSize = 12.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = palette.primaryAction,
+                                    selectedContainerColor = palette.accent,
                                     selectedLabelColor = palette.onPrimaryAction
                                 )
                             )
@@ -287,7 +348,7 @@ fun ProviderSettingsScreen(
                     pendingImportPayload = null
                     onImportConfig(json, passphrase.takeIf { looksEncrypted }, conflictPolicy)
                 }) {
-                    Text("执行导入", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("执行导入", color = palette.accent, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -301,18 +362,29 @@ fun ProviderSettingsScreen(
         )
     }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = palette.field,
+        unfocusedContainerColor = palette.field,
+        focusedBorderColor = palette.accent,
+        unfocusedBorderColor = Color.Transparent,
+        cursorColor = palette.accent,
+        focusedTextColor = palette.textPrimary,
+        unfocusedTextColor = palette.textPrimary,
+        focusedLabelColor = palette.accent,
+        unfocusedLabelColor = palette.textSecondary
+    )
+
+    val maskedCurrentKey = primaryProvider?.let { uiState.maskedKeys[it.apiKeyAlias] }
+    val fetchedIds = uiState.fetchedModels.map { it.id }
+    val suggestedReplacement = SingleApiModelHelper.findSuggestedReplacement(modelName, fetchedIds)
+
     Scaffold(
         containerColor = palette.settingsBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             SecondaryPageTopBar(
-                title = "模型路由与配置互导",
-                onBack = onBack,
-                trailing = {
-                    TextButton(onClick = onOpenSafetySettings) {
-                        Text("安全与触发", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
+                title = "API 与模型",
+                onBack = onBack
             )
         }
     ) { innerPadding ->
@@ -322,12 +394,12 @@ fun ProviderSettingsScreen(
                 .padding(innerPadding)
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             uiState.errorMessage?.let { err ->
                 item {
                     HairlineCard(onClick = onClearError) {
-                        Text("操作异常：$err（点击关闭）", color = palette.danger, fontSize = 12.sp)
+                        Text(err, color = palette.danger, fontSize = 12.5.sp)
                     }
                 }
             }
@@ -335,7 +407,7 @@ fun ProviderSettingsScreen(
             transferStatusMessage?.let { msg ->
                 item {
                     HairlineCard(onClick = { transferStatusMessage = null }) {
-                        Text(msg, color = palette.safetyAuto, fontSize = 12.sp)
+                        Text(msg, color = palette.safetyAuto, fontSize = 12.5.sp)
                     }
                 }
             }
@@ -344,201 +416,347 @@ fun ProviderSettingsScreen(
                 item {
                     HairlineCard {
                         Text(
-                            "导入完成（${res.mode.name}）：服务商 +${res.importedProviders}（跳过 ${res.skippedProviders}），模型 +${res.importedModels}，恢复密钥 ${res.restoredKeys} 条",
+                            "导入完成（${res.mode.name}）：服务商 +${res.importedProviders}，模型 +${res.importedModels}，恢复密钥 ${res.restoredKeys} 条",
                             color = palette.safetyAuto,
-                            fontSize = 12.sp
+                            fontSize = 12.5.sp
                         )
                     }
                 }
             }
 
+            // 单 API 极简主配置卡（默认全部功能开箱即用）
             item {
-                SectionHeaderRow(
-                    title = "1. 服务商（Providers）",
-                    subtitle = "API Key 经 Tink AES256-GCM 加密，界面仅显示掩码",
-                    trailing = {
-                        MonochromePrimaryButton(
-                            text = "新增服务商",
-                            onClick = { showAddProviderDialog = true }
+                HairlineCard {
+                    Text(
+                        text = "预设快速填充",
+                        color = palette.textSecondary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        uiState.presets.forEach { preset ->
+                            FilterChip(
+                                selected = selectedPresetId == preset.presetId,
+                                onClick = {
+                                    selectedPresetId = preset.presetId
+                                    providerName = preset.displayName
+                                    baseUrl = preset.defaultBaseUrl
+                                    if (preset.defaultModelId.isNotBlank()) {
+                                        modelName = preset.defaultModelId
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = preset.displayName.substringBefore("（"),
+                                        fontSize = 12.sp
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = palette.accent,
+                                    selectedLabelColor = palette.onPrimaryAction
+                                )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        label = { Text("Base URL") },
+                        placeholder = { Text("https://api.deepseek.com/v1") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = {
+                            Text(
+                                if (maskedCurrentKey != null) {
+                                    "API Key（已存 $maskedCurrentKey，留空不改）"
+                                } else {
+                                    "API Key"
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = modelName,
+                            onValueChange = { modelName = it },
+                            label = { Text("模型名称") },
+                            placeholder = { Text("deepseek-flash") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = fieldColors,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MonochromeOutlinedButton(
+                            text = if (uiState.isBusy) "拉取中" else "拉取模型",
+                            enabled = !uiState.isBusy && baseUrl.isNotBlank(),
+                            onClick = {
+                                onFetchModelsForDraft(
+                                    primaryProviderId,
+                                    providerName,
+                                    baseUrl,
+                                    apiKeyInput.takeIf { it.isNotBlank() }
+                                )
+                            },
+                            accentColor = palette.accent
                         )
                     }
-                )
-            }
 
-            if (uiState.providers.isEmpty()) {
-                item {
-                    HairlineCard {
-                        Text("暂无已配置服务商，点击右上角「新增服务商」套用国内直连预设。", color = palette.textSecondary, fontSize = 13.sp)
-                    }
-                }
-            } else {
-                items(uiState.providers, key = { it.id }) { provider ->
-                    HairlineCard {
+                    if (suggestedReplacement != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.safetyTurbo.copy(alpha = 0.12f))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(provider.name, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Text(provider.baseUrl, color = palette.textSecondary, fontSize = 12.sp)
-                                val masked = uiState.maskedKeys[provider.apiKeyAlias] ?: "未设置密钥"
-                                Text("密钥：$masked · 超时 ${provider.timeoutMs / 1000}s", color = palette.textSecondary, fontSize = 11.sp)
-                            }
-                            Row {
-                                TextButton(onClick = { editingProvider = provider }) {
-                                    Text("编辑", color = palette.textPrimary, fontSize = 12.sp)
-                                }
-                                TextButton(onClick = { onDeleteProvider(provider.id) }) {
-                                    Text("删除", color = palette.danger, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MonochromeOutlinedButton(
-                                text = "拉取 /models",
-                                onClick = { onFetchModels(provider.id) },
-                                enabled = !uiState.isBusy,
+                            Text(
+                                text = "「$modelName」不在返回列表中",
+                                color = palette.safetyTurbo,
+                                fontSize = 12.sp,
                                 modifier = Modifier.weight(1f)
                             )
-                            MonochromeOutlinedButton(
-                                text = "测试连通性",
-                                onClick = { onTestConnection(provider.id, null) },
-                                enabled = !uiState.isBusy,
-                                modifier = Modifier.weight(1f)
+                            Text(
+                                text = "替换为 $suggestedReplacement",
+                                color = palette.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { modelName = suggestedReplacement }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
-                }
-            }
 
-            uiState.lastConnectionTest?.let { res ->
-                item {
-                    HairlineCard {
+                    if (fetchedIds.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "可用模型（点选填入，共 ${fetchedIds.size} 个）",
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            fetchedIds.take(16).forEach { id ->
+                                val picked = modelName.trim() == id
+                                FilterChip(
+                                    selected = picked,
+                                    onClick = { modelName = id },
+                                    label = { Text(id, fontSize = 11.5.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = palette.accent,
+                                        selectedLabelColor = palette.onPrimaryAction
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    MChatPrimaryButton(
+                        text = if (uiState.isBusy) "保存并测试中…" else "保存并测试",
+                        enabled = !uiState.isBusy && baseUrl.isNotBlank() && modelName.isNotBlank(),
+                        pillShape = true,
+                        onClick = {
+                            onSaveSingleApiAndTest(
+                                primaryProviderId,
+                                providerName,
+                                baseUrl,
+                                apiKeyInput.takeIf { it.isNotBlank() },
+                                modelName
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    uiState.lastConnectionTest?.let { res ->
+                        Spacer(modifier = Modifier.height(10.dp))
                         val color = if (res.success) palette.safetyAuto else palette.danger
                         val detail = if (res.success) {
-                            "连通性正常 · HTTP ${res.httpStatus ?: 200} · 耗时 ${res.latencyMs} ms · 模型数 ${res.matchedModelCount}"
+                            "已连接 · HTTP ${res.httpStatus ?: 200} · ${res.latencyMs} ms（已同步至 PLANNER / VISION / FAST）"
                         } else {
-                            "连通性失败 · HTTP ${res.httpStatus ?: "-"} · 耗时 ${res.latencyMs} ms · ${res.error}"
+                            "连接失败 · HTTP ${res.httpStatus ?: "-"} · ${res.latencyMs} ms · ${res.error}"
                         }
                         Text(detail, color = color, fontSize = 12.sp)
                     }
                 }
             }
 
-            if (uiState.fetchedModels.isNotEmpty()) {
-                val targetProviderId = uiState.lastFetchedProviderId ?: uiState.providers.firstOrNull()?.id
-                item {
-                    HairlineCard {
-                        Text(
-                            "最近拉取的模型列表（${uiState.fetchedModels.size}，点击一键绑定）：",
-                            color = palette.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            uiState.fetchedModels.take(10).forEach { remote ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(palette.surface)
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = remote.id,
-                                        color = palette.textPrimary,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (targetProviderId != null) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                text = "设为 PLANNER",
-                                                color = palette.safetyAuto,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier
-                                                    .clickable { onQuickBindModel(targetProviderId, remote.id, ModelRole.PLANNER) }
-                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            )
-                                            Text(
-                                                text = "设为 VISION",
-                                                color = palette.textPrimary,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                modifier = Modifier
-                                                    .clickable { onQuickBindModel(targetProviderId, remote.id, ModelRole.VISION) }
-                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
+            // 默认折叠的高级配置（多模型分流 / 双机互导）
             item {
-                SectionHeaderRow(
-                    title = "2. 模型角色绑定",
-                    subtitle = "支持 PLANNER / VISION 主备降级、FAST 辅助与 STT"
-                )
-            }
-
-            items(listOf(ModelRole.PLANNER, ModelRole.VISION, ModelRole.FAST, ModelRole.STT)) { role ->
-                RoleBindingCard(
-                    role = role,
-                    models = uiState.models.filter { it.role == role },
-                    providers = uiState.providers,
-                    onAddBinding = { bindingRoleTarget = role },
-                    onDeleteBinding = onDeleteModelProfile
-                )
-            }
-
-            item {
-                HairlineCard(onClick = { embeddingExpanded = !embeddingExpanded }) {
+                HairlineCard {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { advancedExpanded = !advancedExpanded },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("EMBEDDING（P2 向量检索预留，默认折叠）", color = palette.textSecondary, fontSize = 12.sp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "高级配置（多模型分流 / 双机互导）",
+                                color = palette.textPrimary,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "多服务商、PLANNER / VISION / FAST / STT 独立绑定与 JSON 互导",
+                                color = palette.textSecondary,
+                                fontSize = 11.5.sp
+                            )
+                        }
                         Icon(
-                            if (embeddingExpanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                            imageVector = if (advancedExpanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
                             contentDescription = null,
                             tint = palette.textSecondary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    if (embeddingExpanded) {
+
+                    if (advancedExpanded) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(thickness = 0.8.dp, color = palette.hairline)
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("1. 服务商列表", color = palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = { showAddProviderDialog = true }) {
+                                Text("+ 新增服务商", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        uiState.providers.forEach { provider ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.field)
+                                    .padding(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(provider.name, color = palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(provider.baseUrl, color = palette.textSecondary, fontSize = 11.5.sp)
+                                        val masked = uiState.maskedKeys[provider.apiKeyAlias] ?: "未设置密钥"
+                                        Text("密钥：$masked · 超时 ${provider.timeoutMs / 1000}s", color = palette.textSecondary, fontSize = 11.sp)
+                                    }
+                                    Row {
+                                        TextButton(onClick = { editingProvider = provider }) {
+                                            Text("编辑", color = palette.accent, fontSize = 12.sp)
+                                        }
+                                        TextButton(onClick = { onDeleteProvider(provider.id) }) {
+                                            Text("删除", color = palette.danger, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MonochromeOutlinedButton(
+                                        text = "拉取 /models",
+                                        onClick = { onFetchModels(provider.id) },
+                                        enabled = !uiState.isBusy,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    MonochromeOutlinedButton(
+                                        text = "测试连通性",
+                                        onClick = { onTestConnection(provider.id, null) },
+                                        enabled = !uiState.isBusy,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("2. 多角色模型绑定", color = palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        val providerNames = uiState.providers.associate { it.id to it.name }
+                        listOf(ModelRole.PLANNER, ModelRole.VISION, ModelRole.FAST, ModelRole.STT).forEach { role ->
+                            RoleBindingSection(
+                                role = role,
+                                models = uiState.models.filter { it.role == role },
+                                providerNames = providerNames,
+                                canAdd = uiState.providers.isNotEmpty(),
+                                onAddBinding = { bindingRoleTarget = role },
+                                onDeleteBinding = onDeleteModelProfile
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { embeddingExpanded = !embeddingExpanded }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("EMBEDDING（P2 向量检索预留）", color = palette.textSecondary, fontSize = 12.sp)
+                            Icon(
+                                imageVector = if (embeddingExpanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                                contentDescription = null,
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        if (embeddingExpanded) {
+                            RoleBindingSection(
+                                role = ModelRole.EMBEDDING,
+                                models = uiState.models.filter { it.role == ModelRole.EMBEDDING },
+                                providerNames = providerNames,
+                                canAdd = uiState.providers.isNotEmpty(),
+                                onAddBinding = { bindingRoleTarget = ModelRole.EMBEDDING },
+                                onDeleteBinding = onDeleteModelProfile
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("3. 双机本地配置互导", color = palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "荣耀 500 Pro ↔ 红米 K90 纯本地文件迁移",
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp
+                        )
                         Spacer(modifier = Modifier.height(8.dp))
-                        RoleBindingCard(
-                            role = ModelRole.EMBEDDING,
-                            models = uiState.models.filter { it.role == ModelRole.EMBEDDING },
-                            providers = uiState.providers,
-                            onAddBinding = { bindingRoleTarget = ModelRole.EMBEDDING },
-                            onDeleteBinding = onDeleteModelProfile
-                        )
-                    }
-                }
-            }
-
-            item {
-                SectionHeaderRow(
-                    title = "3. 双机本地配置互导",
-                    subtitle = "荣耀 500 Pro ↔ 红米 K90 纯本地文件迁移，无云端同步"
-                )
-            }
-
-            item {
-                HairlineCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MonochromeOutlinedButton(
                                 text = "脱敏导出 JSON",
@@ -549,12 +767,13 @@ fun ProviderSettingsScreen(
                                 },
                                 modifier = Modifier.weight(1f)
                             )
-                            MonochromePrimaryButton(
+                            MChatPrimaryButton(
                                 text = "口令加密导出",
                                 onClick = { showExportPassphraseDialog = true },
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
                         MonochromeOutlinedButton(
                             text = "从本地文件导入配置",
                             onClick = { safOpenDocLauncher.launch(arrayOf("application/json", "*/*")) },
@@ -568,32 +787,39 @@ fun ProviderSettingsScreen(
 }
 
 @Composable
-private fun RoleBindingCard(
+private fun RoleBindingSection(
     role: ModelRole,
     models: List<ModelProfile>,
-    providers: List<ProviderConfig>,
+    providerNames: Map<String, String>,
+    canAdd: Boolean,
     onAddBinding: () -> Unit,
     onDeleteBinding: (String) -> Unit
 ) {
     val palette = LocalPhoneUsePalette.current
-    val providerNames = providers.associate { it.id to it.name }
-    HairlineCard {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.field)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(role.name, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            TextButton(onClick = onAddBinding, enabled = providers.isNotEmpty()) {
-                Text("绑定模型", color = if (providers.isNotEmpty()) palette.textPrimary else palette.textSecondary, fontSize = 12.sp)
+            TextButton(onClick = onAddBinding, enabled = canAdd) {
+                Text("绑定模型", color = if (canAdd) palette.accent else palette.textSecondary, fontSize = 12.sp)
             }
         }
         if (models.isEmpty()) {
-            Text("未绑定", color = palette.textSecondary, fontSize = 12.sp)
+            Text("未绑定", color = palette.textSecondary, fontSize = 11.5.sp)
         } else {
             models.forEach { profile ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -627,7 +853,7 @@ private fun ProviderEditorDialog(
     onConfirmSave: (ProviderConfig, String?) -> Unit
 ) {
     val palette = LocalPhoneUsePalette.current
-    val presets = com.phoneuse.agent.engine.llm.ProviderPresets.all
+    val presets = ProviderPresets.all
     var selectedPresetId by remember { mutableStateOf(ProviderPresetId.DEEPSEEK) }
     var name by remember { mutableStateOf(initialProvider?.name ?: presets.first().displayName) }
     var baseUrl by remember { mutableStateOf(initialProvider?.baseUrl ?: presets.first().defaultBaseUrl) }
@@ -643,11 +869,12 @@ private fun ProviderEditorDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.card,
+        shape = RoundedCornerShape(20.dp),
         title = {
             Text(
                 if (initialProvider == null) "新增 OpenAI-Compatible 服务商" else "编辑服务商",
                 color = palette.textPrimary,
-                fontSize = 15.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold
             )
         },
@@ -665,7 +892,7 @@ private fun ProviderEditorDialog(
                                 },
                                 label = { Text(preset.displayName, fontSize = 11.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = palette.primaryAction,
+                                    selectedContainerColor = palette.accent,
                                     selectedLabelColor = palette.onPrimaryAction
                                 )
                             )
@@ -746,7 +973,7 @@ private fun ProviderEditorDialog(
                     )
                 }
             ) {
-                Text("保存", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                Text("保存", color = palette.accent, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
@@ -776,7 +1003,8 @@ private fun ModelBindingDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.card,
-        title = { Text("绑定 ${role.name} 模型", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
+        shape = RoundedCornerShape(20.dp),
+        title = { Text("绑定 ${role.name} 模型", color = palette.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -786,7 +1014,7 @@ private fun ModelBindingDialog(
                             onClick = { selectedProviderId = p.id },
                             label = { Text(p.name, fontSize = 11.sp) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = palette.primaryAction,
+                                selectedContainerColor = palette.accent,
                                 selectedLabelColor = palette.onPrimaryAction
                             )
                         )
@@ -795,7 +1023,7 @@ private fun ModelBindingDialog(
                 OutlinedTextField(
                     value = modelId,
                     onValueChange = { modelId = it },
-                    label = { Text("模型 ID（如 deepseek-chat）") },
+                    label = { Text("模型 ID（如 deepseek-flash）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -830,7 +1058,11 @@ private fun ModelBindingDialog(
                                 FilterChip(
                                     selected = fallbackProfileId == c.id,
                                     onClick = { fallbackProfileId = if (fallbackProfileId == c.id) "" else c.id },
-                                    label = { Text(c.modelId, fontSize = 11.sp) }
+                                    label = { Text(c.modelId, fontSize = 11.sp) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = palette.accent,
+                                        selectedLabelColor = palette.onPrimaryAction
+                                    )
                                 )
                             }
                         }
@@ -855,7 +1087,7 @@ private fun ModelBindingDialog(
                     )
                 }
             ) {
-                Text("保存绑定", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                Text("保存绑定", color = palette.accent, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

@@ -52,6 +52,58 @@ class ProviderConfigRepository(
     private val _maskedKeysFlow = MutableStateFlow<Map<String, String>>(emptyMap())
     val maskedKeysFlow: StateFlow<Map<String, String>> = _maskedKeysFlow.asStateFlow()
 
+    /**
+     * 单 API 极简保存：保存主服务商与 API Key，并自动将该模型同步绑定至 PLANNER / VISION / FAST
+     * （若未单独在高级配置中添加独立多角色配置，则全角色自动使用该 API）。
+     */
+    suspend fun saveSingleApiConfig(
+        config: ProviderConfig,
+        rawApiKey: String?,
+        modelId: String
+    ) {
+        val trimmedModel = modelId.trim().ifEmpty { inferDefaultPlannerModelId(config) }
+        if (!rawApiKey.isNullOrBlank()) {
+            credentialVault.putApiKey(config.apiKeyAlias, rawApiKey.trim())
+        }
+        mutex.withLock {
+            val updatedProviders = _providersFlow.value.associateBy { it.id }.toMutableMap()
+            updatedProviders[config.id] = config.copy(enabled = true)
+
+            val currentModels = _modelsFlow.value.toMutableList()
+            val topPriority = (currentModels.maxOfOrNull { it.priority } ?: 90).coerceAtLeast(100) + 10
+
+            fun upsertAutoRole(role: ModelRole, supportsVision: Boolean) {
+                val hasCustomRoleBinding = currentModels.any {
+                    it.role == role && !it.id.startsWith(SINGLE_AUTO_PREFIX) && !it.id.startsWith("planner_auto_")
+                }
+                if (role != ModelRole.PLANNER && hasCustomRoleBinding) {
+                    return
+                }
+                val autoId = "$SINGLE_AUTO_PREFIX${role.name.lowercase()}"
+                currentModels.removeAll {
+                    it.id == autoId || (role == ModelRole.PLANNER && it.id.startsWith("planner_auto_"))
+                }
+                currentModels.add(
+                    ModelProfile(
+                        id = autoId,
+                        providerId = config.id,
+                        modelId = trimmedModel,
+                        role = role,
+                        supportsVision = supportsVision,
+                        priority = topPriority
+                    )
+                )
+            }
+
+            upsertAutoRole(ModelRole.PLANNER, supportsVision = false)
+            upsertAutoRole(ModelRole.VISION, supportsVision = true)
+            upsertAutoRole(ModelRole.FAST, supportsVision = false)
+
+            persistLocked(updatedProviders.values.toList(), currentModels)
+        }
+        refreshMaskedKeys()
+    }
+
     suspend fun saveProvider(
         config: ProviderConfig,
         rawApiKey: String? = null,
@@ -123,6 +175,13 @@ class ProviderConfigRepository(
                 latencyMs = 0L,
                 error = LlmError.InvalidConfig("Provider '$providerId' not found")
             )
+        return llmClient.listModels(provider)
+    }
+
+    suspend fun fetchModelsForPreview(provider: ProviderConfig, rawApiKey: String?): ModelsFetchResult {
+        if (!rawApiKey.isNullOrBlank()) {
+            credentialVault.putApiKey(provider.apiKeyAlias, rawApiKey.trim())
+        }
         return llmClient.listModels(provider)
     }
 
@@ -206,12 +265,16 @@ class ProviderConfigRepository(
                 )
         }?.let { return it.defaultModelId }
         return when {
-            urlLower.contains("deepseek") || nameLower.contains("deepseek") -> "deepseek-chat"
+            urlLower.contains("deepseek") || nameLower.contains("deepseek") -> "deepseek-flash"
             urlLower.contains("dashscope") || nameLower.contains("百炼") || nameLower.contains("qwen") -> "qwen-plus"
             urlLower.contains("bigmodel") || nameLower.contains("智谱") || nameLower.contains("zhipu") -> "glm-4-plus"
             urlLower.contains("siliconflow") || nameLower.contains("硅基") -> "Qwen/Qwen2.5-72B-Instruct"
             urlLower.contains("volces") || nameLower.contains("火山") -> "doubao-1-5-pro-32k"
             else -> "gpt-4o-mini"
         }
+    }
+
+    companion object {
+        const val SINGLE_AUTO_PREFIX = "single_auto_"
     }
 }

@@ -15,11 +15,15 @@ import com.phoneuse.agent.ui.PhoneUseAppRoot
 
 /**
  * Phone Use 主宿主 Activity：
- * 严格遵循 `ARCHITECTURE.md` UI 隔离规范，仅向 Compose 根壳注入三大 `ViewModel`。
+ * - 严格遵循 `ARCHITECTURE.md` UI 隔离规范，仅向 Compose 根壳注入三大 `ViewModel`；
+ * - 使用 Activity Context 构造 `RomSettingsNavigator`，避免从系统设置跳转时产生任务栈冲突退出；
+ * - 在 `onResume` 自动刷新权限状态与无障碍连接状态。
  */
 class MainActivity : ComponentActivity() {
 
     private val container by lazy { (application as PhoneUseApplication).container }
+    private var chatViewModelRef: ChatSessionViewModel? = null
+    private var permissionsViewModelRef: PermissionsViewModel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,7 +37,7 @@ class MainActivity : ComponentActivity() {
                 PermissionsViewModel::class.java -> PermissionsViewModel(
                     container = container,
                     inspector = createDevicePermissionInspector(applicationContext, container),
-                    navigator = createRomSettingsNavigator(applicationContext),
+                    navigator = createRomSettingsNavigator(this@MainActivity),
                     packageName = packageName
                 ) as T
                 else -> error("Unknown ViewModel class: ${modelClass.name}")
@@ -41,9 +45,9 @@ class MainActivity : ComponentActivity() {
         }
 
         val provider = ViewModelProvider(this, factory)
-        val chatViewModel = provider[ChatSessionViewModel::class.java]
+        val chatViewModel = provider[ChatSessionViewModel::class.java].also { chatViewModelRef = it }
         val settingsViewModel = provider[SettingsViewModel::class.java]
-        val permissionsViewModel = provider[PermissionsViewModel::class.java]
+        val permissionsViewModel = provider[PermissionsViewModel::class.java].also { permissionsViewModelRef = it }
 
         setContent {
             PhoneUseAppRoot(
@@ -57,6 +61,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         container.isMainActivityForeground.value = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        permissionsViewModelRef?.refresh()
+        chatViewModelRef?.refreshAccessibilityStatus()
     }
 
     override fun onStop() {

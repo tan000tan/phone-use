@@ -48,6 +48,7 @@ data class AgentEngineConfig(
     val maxHistorySteps: Int = 8,
     val maxJsonRepairAttempts: Int = 2,
     val maxConsecutiveSafetyDenials: Int = 3,
+    val postLaunchAppDelayMs: Long = 800L,
     val loopBreakerConfig: LoopBreakerConfig = LoopBreakerConfig()
 ) {
     init {
@@ -57,6 +58,9 @@ data class AgentEngineConfig(
         }
         require(maxConsecutiveSafetyDenials >= 1) {
             "maxConsecutiveSafetyDenials must be >= 1, got $maxConsecutiveSafetyDenials"
+        }
+        require(postLaunchAppDelayMs >= 0L) {
+            "postLaunchAppDelayMs must be >= 0, got $postLaunchAppDelayMs"
         }
     }
 }

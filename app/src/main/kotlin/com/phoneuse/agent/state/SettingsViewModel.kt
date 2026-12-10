@@ -42,7 +42,7 @@ data class SettingsUiState(
 )
 
 /**
- * 服务商、模型绑定、双机本地配置互导、安全门禁与自定义交互偏好 ViewModel。
+ * 服务商、单 API 一键全绑定、模型路由、双机本地配置互导、安全门禁与自定义交互偏好 ViewModel。
  */
 class SettingsViewModel(
     private val container: PhoneUseAppContainer
@@ -99,6 +99,106 @@ class SettingsViewModel(
                 )
             }.collect { next ->
                 _uiState.value = next
+            }
+        }
+    }
+
+    /**
+     * 极简模式核心动作：保存单一服务商 + API Key + 模型名称，
+     * 自动同步绑定 `PLANNER`、`VISION`、`FAST` 并执行连通性测试。
+     */
+    fun saveSingleApiAndTest(
+        providerId: String,
+        providerName: String,
+        baseUrl: String,
+        rawApiKey: String?,
+        modelId: String,
+        runConnectionTest: Boolean = true
+    ) {
+        val cleanUrl = baseUrl.trim()
+        val cleanModel = modelId.trim()
+        if (cleanUrl.isEmpty()) {
+            errorMessageFlow.value = "请先填写 Base URL"
+            return
+        }
+        if (cleanModel.isEmpty()) {
+            errorMessageFlow.value = "请先填写或拉取模型名称"
+            return
+        }
+        viewModelScope.launch {
+            isBusyFlow.value = true
+            errorMessageFlow.value = null
+            try {
+                val existing = container.providerConfigRepository.providersFlow.value
+                    .firstOrNull { it.id == providerId }
+                val config = ProviderConfig(
+                    id = providerId,
+                    name = providerName.trim().ifEmpty { "默认 API" },
+                    baseUrl = cleanUrl,
+                    apiKeyAlias = existing?.apiKeyAlias ?: "alias_$providerId",
+                    customHeaders = existing?.customHeaders ?: emptyMap(),
+                    timeoutMs = existing?.timeoutMs ?: 30_000L,
+                    enabled = true
+                )
+                container.providerConfigRepository.saveSingleApiConfig(
+                    config = config,
+                    rawApiKey = rawApiKey,
+                    modelId = cleanModel
+                )
+                if (runConnectionTest) {
+                    val result = container.providerConfigRepository.testConnection(providerId, cleanModel)
+                    lastConnectionTestFlow.value = result
+                    if (!result.success) {
+                        errorMessageFlow.value = result.error?.let(::formatLlmError) ?: "连通性测试失败"
+                    }
+                }
+            } catch (t: Throwable) {
+                errorMessageFlow.value = t.message ?: "保存配置失败"
+            } finally {
+                isBusyFlow.value = false
+            }
+        }
+    }
+
+    /**
+     * 在主配置卡直接拉取服务商 `/models`（支持草稿未点击“保存并测试”前直接拉取）。
+     */
+    fun fetchModelsForDraft(
+        providerId: String,
+        providerName: String,
+        baseUrl: String,
+        rawApiKey: String?
+    ) {
+        val cleanUrl = baseUrl.trim()
+        if (cleanUrl.isEmpty()) {
+            errorMessageFlow.value = "请先填写 Base URL 再拉取模型"
+            return
+        }
+        viewModelScope.launch {
+            isBusyFlow.value = true
+            errorMessageFlow.value = null
+            try {
+                val existing = container.providerConfigRepository.providersFlow.value
+                    .firstOrNull { it.id == providerId }
+                val preview = ProviderConfig(
+                    id = providerId,
+                    name = providerName.trim().ifEmpty { "默认 API" },
+                    baseUrl = cleanUrl,
+                    apiKeyAlias = existing?.apiKeyAlias ?: "alias_$providerId",
+                    customHeaders = existing?.customHeaders ?: emptyMap(),
+                    timeoutMs = existing?.timeoutMs ?: 30_000L,
+                    enabled = true
+                )
+                val result = container.providerConfigRepository.fetchModelsForPreview(preview, rawApiKey)
+                if (result.success) {
+                    fetchedModelsFlow.value = result.models
+                    lastFetchedProviderIdFlow.value = providerId
+                    container.providerConfigRepository.refreshMaskedKeys()
+                } else {
+                    errorMessageFlow.value = result.error?.let(::formatLlmError) ?: "拉取 /models 失败"
+                }
+            } finally {
+                isBusyFlow.value = false
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.phoneuse.agent.state
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.phoneuse.agent.device.DevicePermissionInspector
@@ -10,6 +11,7 @@ import com.phoneuse.agent.device.RomSettingsNavigator
 import com.phoneuse.agent.device.RomSettingsTarget
 import com.phoneuse.agent.di.PhoneUseAppContainer
 import com.phoneuse.agent.engine.control.ShizukuAvailability
+import com.phoneuse.agent.service.InProcessAccessibilityBridge
 import com.phoneuse.agent.service.PhoneUseAccessibilityService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +46,16 @@ class PermissionsViewModel(
     private val _uiState = MutableStateFlow(PermissionsUiState())
     val uiState: StateFlow<PermissionsUiState> = _uiState.asStateFlow()
 
+    init {
+        if (inspector != null) {
+            viewModelScope.launch {
+                InProcessAccessibilityBridge.connectedFlow.collect {
+                    refresh()
+                }
+            }
+        }
+    }
+
     fun refresh() {
         val report = when {
             snapshotSupplier != null -> DevicePermissionInspector.buildPermissionReport(snapshotSupplier.invoke())
@@ -53,9 +65,13 @@ class PermissionsViewModel(
         _uiState.update { it.copy(report = report) }
     }
 
-    fun openSettings(target: RomSettingsTarget): Boolean {
+    fun openSettings(target: RomSettingsTarget, callerContext: Context? = null): Boolean {
         val nav = navigator ?: return false
-        return nav.launchSettings(target, _uiState.value.report.romBrand)
+        return if (callerContext != null) {
+            nav.launchSettings(target, _uiState.value.report.romBrand, callerContext)
+        } else {
+            nav.launchSettings(target, _uiState.value.report.romBrand)
+        }
     }
 
     fun restoreAccessibilityViaShizuku() {

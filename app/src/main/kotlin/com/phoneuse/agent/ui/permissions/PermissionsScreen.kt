@@ -1,6 +1,6 @@
 package com.phoneuse.agent.ui.permissions
 
-import androidx.compose.foundation.background
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,9 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,10 +48,11 @@ fun PermissionsScreen(
     uiState: PermissionsUiState,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onOpenSettings: (RomSettingsTarget) -> Unit,
+    onOpenSettings: (RomSettingsTarget, Context) -> Unit,
     onRestoreAccessibilityViaShizuku: () -> Unit
 ) {
     val palette = LocalPhoneUsePalette.current
+    val context = LocalContext.current
     val report = uiState.report
 
     LaunchedEffect(Unit) {
@@ -70,11 +69,11 @@ fun PermissionsScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             SecondaryPageTopBar(
-                title = "权限体检与保活",
+                title = "权限与保活",
                 onBack = onBack,
                 trailing = {
                     TextButton(onClick = onRefresh) {
-                        Text("刷新状态", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("刷新状态", color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             )
@@ -127,7 +126,7 @@ fun PermissionsScreen(
                 PermissionItemCard(
                     item = item,
                     isRestoring = uiState.isRestoringAccessibility,
-                    onOpenSettings = onOpenSettings,
+                    onOpenSettings = { target -> onOpenSettings(target, context) },
                     onRestoreViaShizuku = onRestoreAccessibilityViaShizuku
                 )
             }
@@ -150,7 +149,7 @@ fun PermissionsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     MonochromeOutlinedButton(
                         text = "前往系统自启动 / 后台管理",
-                        onClick = { onOpenSettings(RomSettingsTarget.AUTO_START_AND_BACKGROUND) },
+                        onClick = { onOpenSettings(RomSettingsTarget.AUTO_START_AND_BACKGROUND, context) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

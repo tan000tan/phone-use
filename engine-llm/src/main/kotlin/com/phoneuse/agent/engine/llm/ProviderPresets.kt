@@ -36,7 +36,7 @@ object ProviderPresets {
             presetId = ProviderPresetId.DEEPSEEK,
             displayName = "DeepSeek",
             defaultBaseUrl = "https://api.deepseek.com/v1",
-            defaultModelId = "deepseek-chat"
+            defaultModelId = "deepseek-flash"
         ),
         ProviderPresetTemplate(
             presetId = ProviderPresetId.ALIYUN_BAILIAN,

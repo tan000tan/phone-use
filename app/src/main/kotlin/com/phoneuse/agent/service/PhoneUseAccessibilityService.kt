@@ -13,6 +13,9 @@ import com.phoneuse.agent.engine.control.ScreenGeometry
 import com.phoneuse.agent.engine.perception.CapturedFrame
 import com.phoneuse.agent.engine.perception.RawWindowSnapshot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,15 +26,18 @@ import java.lang.ref.WeakReference
 import kotlin.coroutines.resume
 
 /**
- * 同进程受控无障碍服务桥接器，供 DI 容器与权限体检安全查询存活状态。
+ * 同进程受控无障碍服务桥接器，供 DI 容器、ViewModel 与权限体检实时查询并订阅连接状态。
  */
 object InProcessAccessibilityBridge {
     private val lock = Any()
     private var serviceRef: WeakReference<PhoneUseAccessibilityService>? = null
+    private val _connectedFlow = MutableStateFlow(false)
+    val connectedFlow: StateFlow<Boolean> = _connectedFlow.asStateFlow()
 
     fun attach(service: PhoneUseAccessibilityService) {
         synchronized(lock) {
             serviceRef = WeakReference(service)
+            _connectedFlow.value = true
         }
     }
 
@@ -39,6 +45,7 @@ object InProcessAccessibilityBridge {
         synchronized(lock) {
             if (serviceRef?.get() === service) {
                 serviceRef = null
+                _connectedFlow.value = false
             }
         }
     }
@@ -53,11 +60,12 @@ object InProcessAccessibilityBridge {
  * - 采集真实 UI 树与 `FLAG_SECURE` 隐私标志并送入 `:engine-perception`；
  * - 向 `:engine-control` 提供真实 `AccessibilityService` 执行通道；
  * - API 30+ 并发安全 `takeScreenshot`（及时关闭 `HardwareBuffer`，`FLAG_SECURE`/低版本安全降级返回 `null`）；
- * - 尊重 `UiPreferences.physicalStopGesture` 仅在任务运行期监听物理急停连按，非运行期透传系统按键。
+ * - 全生命周期 `try/catch` 防护，确保连接/解绑/按键监听绝不引发系统设置跳转闪退或进程崩溃。
  */
 class PhoneUseAccessibilityService : AccessibilityService() {
 
     private val screenshotMutex = Mutex()
+
     @Volatile
     private var lastForegroundPackage: String? = null
 
@@ -65,58 +73,70 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     private var lastForegroundActivity: String? = null
 
     override fun onServiceConnected() {
-        super.onServiceConnected()
-        InProcessAccessibilityBridge.attach(this)
+        try {
+            super.onServiceConnected()
+        } catch (_: Throwable) {
+            // 防止个别国产 ROM 在 super.onServiceConnected 抛出非致命异常导致服务崩溃
+        }
+        try {
+            InProcessAccessibilityBridge.attach(this)
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() }
-            val cls = event.className?.toString()?.takeIf { it.isNotBlank() }
-            if (pkg != null) {
-                lastForegroundPackage = pkg
+        try {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() }
+                val cls = event.className?.toString()?.takeIf { it.isNotBlank() }
+                if (pkg != null) {
+                    lastForegroundPackage = pkg
+                }
+                if (cls != null) {
+                    lastForegroundActivity = cls
+                }
             }
-            if (cls != null) {
-                lastForegroundActivity = cls
-            }
+        } catch (_: Throwable) {
         }
     }
 
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        InProcessAccessibilityBridge.detach(this)
-        return super.onUnbind(intent)
+        runCatching { InProcessAccessibilityBridge.detach(this) }
+        return runCatching { super.onUnbind(intent) }.getOrDefault(false)
     }
 
     override fun onDestroy() {
-        InProcessAccessibilityBridge.detach(this)
-        super.onDestroy()
+        runCatching { InProcessAccessibilityBridge.detach(this) }
+        runCatching { super.onDestroy() }
     }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event == null) return false
-        val container = (application as? PhoneUseApplication)?.container ?: return false
-        val status = container.taskSessionController.state.value.status
-        val isTaskRunning = status == TaskStatus.RUNNING || status == TaskStatus.WAITING_APPROVAL
-        val gesture = container.appSettingsRepository.uiPreferencesFlow.value.physicalStopGesture
+        return runCatching {
+            val container = (application as? PhoneUseApplication)?.container ?: return@runCatching false
+            val status = container.taskSessionController.state.value.status
+            val isTaskRunning = status == TaskStatus.RUNNING || status == TaskStatus.WAITING_APPROVAL
+            val gesture = container.appSettingsRepository.uiPreferencesFlow.value.physicalStopGesture
 
-        val triggered = container.physicalEmergencyKeyHandler.handleKeyEvent(
-            keyCode = event.keyCode,
-            isActionDown = event.action == KeyEvent.ACTION_DOWN,
-            isTaskRunning = isTaskRunning,
-            gesture = gesture
-        )
-        if (triggered) {
-            val source = when (gesture) {
-                PhysicalStopGesture.VOLUME_UP_DOUBLE_PRESS ->
-                    PhysicalEmergencyKeyHandler.SOURCE_VOLUME_UP_DOUBLE_PRESS
-                else -> "volume_down_double_press"
+            val triggered = container.physicalEmergencyKeyHandler.handleKeyEvent(
+                keyCode = event.keyCode,
+                isActionDown = event.action == KeyEvent.ACTION_DOWN,
+                isTaskRunning = isTaskRunning,
+                gesture = gesture
+            )
+            if (triggered) {
+                val source = when (gesture) {
+                    PhysicalStopGesture.VOLUME_UP_DOUBLE_PRESS ->
+                        PhysicalEmergencyKeyHandler.SOURCE_VOLUME_UP_DOUBLE_PRESS
+                    else -> "volume_down_double_press"
+                }
+                container.taskSessionController.emergencyStop(source)
             }
-            container.taskSessionController.emergencyStop(source)
-        }
-        return triggered
+            triggered
+        }.getOrDefault(false)
     }
 
     fun currentScreenGeometry(): ScreenGeometry {
@@ -128,14 +148,14 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     }
 
     suspend fun captureRawWindowSnapshot(): RawWindowSnapshot = withContext(Dispatchers.Main.immediate) {
-        val root = rootInActiveWindow
+        val root = runCatching { rootInActiveWindow }.getOrNull()
         val geometry = currentScreenGeometry()
         val pkg = root?.packageName?.toString()?.takeIf { it.isNotBlank() }
             ?: lastForegroundPackage
             ?: UNKNOWN_PACKAGE
         val activity = lastForegroundActivity
         val secureFlag = isActiveWindowSecure()
-        val rootInput = root?.let { AccessibilityNodeTreeMapper.extractFromAccessibilityNode(it) }
+        val rootInput = root?.let { runCatching { AccessibilityNodeTreeMapper.extractFromAccessibilityNode(it) }.getOrNull() }
 
         AccessibilityNodeTreeMapper.buildRawWindowSnapshot(
             packageName = pkg,
@@ -163,7 +183,6 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     }
 
     private fun isActiveWindowSecure(): Boolean {
-        // 常规窗口由 UiTreeCompressor 识别敏感输入框；截屏阶段若遇系统安全窗口则由 takeScreenshot 失败回调安全降级返回 null
         return false
     }
 

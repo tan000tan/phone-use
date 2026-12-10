@@ -73,6 +73,7 @@ import com.phoneuse.agent.data.PresetSkillEntry
 import com.phoneuse.agent.data.SttTriggerMode
 import com.phoneuse.agent.state.ChatUiState
 import com.phoneuse.agent.ui.components.HairlineCard
+import com.phoneuse.agent.ui.components.MChatPrimaryButton
 import com.phoneuse.agent.ui.components.MonochromeOutlinedButton
 import com.phoneuse.agent.ui.components.MonochromePrimaryButton
 import com.phoneuse.agent.ui.components.OrbIconButton
@@ -108,7 +109,7 @@ fun ChatScreen(
     onClearError: () -> Unit,
     onOpenSkillsScreen: () -> Unit,
     onOpenProviderSettings: () -> Unit,
-    onOpenPermissionsScreen: () -> Unit
+    onOpenAccessibilitySettings: () -> Unit
 ) {
     val palette = LocalPhoneUsePalette.current
     var inputText by remember { mutableStateOf("") }
@@ -184,11 +185,12 @@ fun ChatScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("切换 PLANNER 规划模型", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("切换规划模型", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = "模型配置",
-                        color = palette.textSecondary,
+                        color = palette.accent,
                         fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
                         modifier = Modifier.clickable {
                             showPlannerPicker = false
                             onOpenProviderSettings()
@@ -217,10 +219,10 @@ fun ChatScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) palette.surface else palette.card)
+                                .background(if (selected) palette.accentSoft else palette.card)
                                 .border(
                                     width = if (selected) 1.2.dp else 0.8.dp,
-                                    color = if (selected) palette.textPrimary else palette.hairline,
+                                    color = if (selected) palette.accent else palette.hairline,
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 .clickable {
@@ -233,7 +235,7 @@ fun ChatScreen(
                         ) {
                             Text(model.modelId, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             if (selected) {
-                                Icon(AppIcons.Check, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                                Icon(AppIcons.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -252,43 +254,56 @@ fun ChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("切换安全门禁模式", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                listOf(
-                    Triple(SafetyMode.READ_ONLY, "只读（READ_ONLY）", "仅读屏与只读工具，拦截全部屏幕点击与输入"),
-                    Triple(SafetyMode.AUTO, "自动审批（AUTO）", "常规操作自动执行，高危动作挂起弹窗审批"),
-                    Triple(SafetyMode.TURBO, "极速（TURBO）", "跳过常规审批，仅保留绝对禁区与 FLAG_SECURE 拦截")
-                ).forEach { (mode, title, desc) ->
-                    val selected = uiState.safetyMode == mode
+                Text(
+                    text = SafetyModeSheetSpec.SHEET_TITLE,
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                SafetyModeSheetSpec.options.forEach { option ->
+                    val selected = uiState.safetyMode == option.mode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) palette.surface else palette.card)
+                            .background(if (selected) palette.accentSoft else palette.card)
                             .border(
                                 width = if (selected) 1.2.dp else 0.8.dp,
-                                color = if (selected) palette.textPrimary else palette.hairline,
+                                color = if (selected) palette.accent else palette.hairline,
                                 shape = RoundedCornerShape(14.dp)
                             )
                             .clickable {
                                 showSafetyPicker = false
-                                onRequestSafetyMode(mode)
+                                onRequestSafetyMode(option.mode)
                             }
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        SafetyStatusDot(color = palette.colorForSafetyMode(mode))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(title, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(desc, color = palette.textSecondary, fontSize = 12.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SafetyStatusDot(color = palette.colorForSafetyMode(option.mode))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = option.label,
+                                color = palette.textPrimary,
+                                fontSize = 14.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(17.dp)
+                            )
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
@@ -313,7 +328,7 @@ fun ChatScreen(
                         icon = AppIcons.Menu,
                         contentDescription = "打开抽屉",
                         onClick = onOpenDrawer,
-                        size = 38.dp
+                        size = 42.dp
                     )
 
                     Spacer(modifier = Modifier.width(10.dp))
@@ -325,22 +340,22 @@ fun ChatScreen(
                         },
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .height(38.dp),
+                            .height(40.dp),
                         shape = RoundedCornerShape(999.dp),
-                        color = if (hasModel) palette.card else palette.safetyTurbo.copy(alpha = 0.12f),
+                        color = if (hasModel) palette.card else palette.accentSoft,
                         border = BorderStroke(
                             width = 0.8.dp,
-                            color = if (hasModel) palette.hairline else palette.safetyTurbo.copy(alpha = 0.6f)
+                            color = if (hasModel) palette.hairline else palette.accent.copy(alpha = 0.5f)
                         )
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
+                            modifier = Modifier.padding(horizontal = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = uiState.activePlannerModel?.modelId ?: "未绑定模型，点击配置",
-                                color = if (hasModel) palette.textPrimary else palette.safetyTurbo,
-                                fontSize = 12.5.sp,
+                                color = if (hasModel) palette.textPrimary else palette.accent,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -349,7 +364,7 @@ fun ChatScreen(
                             Icon(
                                 imageVector = AppIcons.ChevronDown,
                                 contentDescription = null,
-                                tint = if (hasModel) palette.textSecondary else palette.safetyTurbo,
+                                tint = if (hasModel) palette.textSecondary else palette.accent,
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -369,8 +384,8 @@ fun ChatScreen(
                         icon = AppIcons.OverlayWindow,
                         contentDescription = "切换悬浮窗",
                         onClick = { onToggleOverlay(!uiState.isOverlayEnabled) },
-                        size = 38.dp,
-                        tint = if (uiState.isOverlayEnabled) palette.safetyAuto else palette.textSecondary
+                        size = 42.dp,
+                        tint = if (uiState.isOverlayEnabled) palette.accent else palette.textSecondary
                     )
                 }
                 HorizontalDivider(thickness = 0.8.dp, color = palette.hairline)
@@ -493,7 +508,7 @@ fun ChatScreen(
                         )
                         Text(
                             text = if (uiState.activePlannerModel == null) {
-                                "请先配置国内直连模型并绑定 PLANNER，随后即可下发手机任务或流式对话。"
+                                "配置一个 API 与模型即可开始对话或自动执行任务。"
                             } else {
                                 "输入任务指令开始自动执行，或点击左下角 + 选择快捷技能。"
                             },
@@ -504,8 +519,9 @@ fun ChatScreen(
                         )
                         if (uiState.activePlannerModel == null) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            MonochromePrimaryButton(
+                            MChatPrimaryButton(
                                 text = "去配置模型",
+                                pillShape = true,
                                 onClick = onOpenProviderSettings
                             )
                         }
@@ -523,8 +539,10 @@ fun ChatScreen(
                     items(uiState.messages, key = { it.id }) { msg ->
                         ChatMessageRow(
                             message = msg,
+                            hasActiveModel = uiState.activePlannerModel != null,
+                            isAccessibilityConnected = uiState.isAccessibilityConnected,
                             onOpenProviderSettings = onOpenProviderSettings,
-                            onOpenPermissionsScreen = onOpenPermissionsScreen
+                            onOpenAccessibilitySettings = onOpenAccessibilitySettings
                         )
                     }
                 }
@@ -649,7 +667,7 @@ fun ChatScreen(
                                     fontSize = 15.sp,
                                     lineHeight = 21.sp
                                 ),
-                                cursorBrush = SolidColor(palette.textPrimary),
+                                cursorBrush = SolidColor(palette.accent),
                                 maxLines = 4,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -747,8 +765,10 @@ fun ChatScreen(
 @Composable
 private fun ChatMessageRow(
     message: ChatMessageRecord,
+    hasActiveModel: Boolean,
+    isAccessibilityConnected: Boolean,
     onOpenProviderSettings: () -> Unit,
-    onOpenPermissionsScreen: () -> Unit
+    onOpenAccessibilitySettings: () -> Unit
 ) {
     val palette = LocalPhoneUsePalette.current
     if (message.sender == ChatSender.USER) {
@@ -761,9 +781,9 @@ private fun ChatMessageRow(
             Box(
                 modifier = Modifier
                     .widthIn(max = 280.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(palette.userBubble)
-                    .padding(horizontal = 15.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 Text(
                     text = message.content,
@@ -776,9 +796,11 @@ private fun ChatMessageRow(
         return
     }
 
-    val needsModelConfig = message.content.contains("尚未绑定主规划模型 PLANNER") ||
-        message.content.contains("未绑定 PLANNER")
-    val needsAccessibility = message.content.contains("无障碍服务未开启") ||
+    val needsModelConfig = !hasActiveModel && (
+        message.content.contains("尚未绑定主规划模型 PLANNER") ||
+            message.content.contains("未绑定 PLANNER")
+        )
+    val needsAccessibilityPrompt = message.content.contains("无障碍服务未开启") ||
         message.content.contains("无障碍未连接")
 
     Column(
@@ -787,19 +809,43 @@ private fun ChatMessageRow(
     ) {
         MarkdownMessageBody(content = message.content)
 
-        if (needsModelConfig || needsAccessibility) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (needsModelConfig || needsAccessibilityPrompt) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (needsModelConfig) {
-                    MonochromePrimaryButton(
+                    MChatPrimaryButton(
                         text = "去配置模型",
+                        pillShape = true,
                         onClick = onOpenProviderSettings
                     )
                 }
-                if (needsAccessibility) {
-                    MonochromeOutlinedButton(
-                        text = "去开启无障碍",
-                        onClick = onOpenPermissionsScreen
-                    )
+                if (needsAccessibilityPrompt) {
+                    if (isAccessibilityConnected) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.safetyAuto.copy(alpha = 0.14f))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SafetyStatusDot(color = palette.safetyAuto)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "无障碍已开启",
+                                color = palette.safetyAuto,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        MChatPrimaryButton(
+                            text = "去开启无障碍",
+                            pillShape = true,
+                            onClick = onOpenAccessibilitySettings
+                        )
+                    }
                 }
             }
         }

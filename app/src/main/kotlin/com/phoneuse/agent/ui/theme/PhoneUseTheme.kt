@@ -18,14 +18,17 @@ import com.phoneuse.agent.contract.SafetyMode
 import com.phoneuse.agent.data.AppThemeMode
 
 /**
- * 对标 MChat（ChatGPT 极简工具风）真实视觉令牌与 UI_SPEC 四色安全语义体系：
- * - 浅色模式：纯白主背景 `#FFFFFF`，设置/抽屉浅灰底 `#F9F9F9`，输入框 `#F4F4F4`，极细边框 `#E5E5E5`，炭黑文字 `#0D0D0D`；
- * - 深色模式：OLED 护眼深色背景 `#0F1115` / `#171717`，卡片 `#242426`，极细边框 `#343438`，高对比文字 `#ECECEC`；
- * - 自动同步状态栏与导航栏图标浅/深反色，避免边到边显示时状态栏图标不可见。
+ * 1:1 复刻本机 MChat (`lib/theme/app_theme.dart`) 紫色视觉令牌与 UI_SPEC 四色安全语义体系：
+ * - 主色紫色：浅色 `#7C5CFF`（`AppColors.accent`），深色 `#8F73FF`（`AppColors.accentDark`），白字 `#FFFFFF`；
+ * - 浅紫气泡与图标容器：浅色气泡 `#EDE9F8` / 容器 `#F1ECFF`，深色气泡 `#2C283B` / 容器 `#2D2740`；
+ * - 浅色表面阶梯：聊天背景 `#FFFFFF`、设置/抽屉 `#F9F9F9`、输入框 `#F4F4F4`、选中行 `#ECECEC`、细边框 `#E5E5E5`；
+ * - 深色表面阶梯：聊天背景 `#212121`、设置/抽屉 `#171717`、卡片/输入框 `#2F2F2F`、细边框 `#383838`。
  */
 @Immutable
 data class PhoneUsePalette(
     val isDark: Boolean,
+    val accent: Color,
+    val accentSoft: Color,
     val background: Color,
     val settingsBackground: Color,
     val drawerBackground: Color,
@@ -55,8 +58,10 @@ data class PhoneUsePalette(
     }
 }
 
-private val LightPalette = PhoneUsePalette(
+val MChatLightPalette = PhoneUsePalette(
     isDark = false,
+    accent = Color(0xFF7C5CFF),
+    accentSoft = Color(0xFFF1ECFF),
     background = Color(0xFFFFFFFF),
     settingsBackground = Color(0xFFF9F9F9),
     drawerBackground = Color(0xFFF9F9F9),
@@ -70,7 +75,7 @@ private val LightPalette = PhoneUsePalette(
     textPrimary = Color(0xFF0D0D0D),
     textSecondary = Color(0xFF676767),
     placeholder = Color(0xFF8E8E8E),
-    primaryAction = Color(0xFF0D0D0D),
+    primaryAction = Color(0xFF7C5CFF),
     onPrimaryAction = Color(0xFFFFFFFF),
     sendDisabledBg = Color(0xFFD7D7D7),
     sendDisabledFg = Color(0xFFFFFFFF),
@@ -80,32 +85,34 @@ private val LightPalette = PhoneUsePalette(
     danger = Color(0xFFE5484D)
 )
 
-private val DarkPalette = PhoneUsePalette(
+val MChatDarkPalette = PhoneUsePalette(
     isDark = true,
-    background = Color(0xFF0F1115),
-    settingsBackground = Color(0xFF121316),
+    accent = Color(0xFF8F73FF),
+    accentSoft = Color(0xFF2D2740),
+    background = Color(0xFF212121),
+    settingsBackground = Color(0xFF171717),
     drawerBackground = Color(0xFF171717),
-    surface = Color(0xFF212226),
-    card = Color(0xFF1D1E22),
-    field = Color(0xFF2A2B30),
+    surface = Color(0xFF2F2F2F),
+    card = Color(0xFF2F2F2F),
+    field = Color(0xFF2F2F2F),
     userBubble = Color(0xFF2C283B),
-    sidebarSelected = Color(0xFF2B2C30),
+    sidebarSelected = Color(0xFF2F2F2F),
     codeBackground = Color(0xFF0D0D0D),
-    hairline = Color(0xFF33343A),
+    hairline = Color(0xFF383838),
     textPrimary = Color(0xFFECECEC),
     textSecondary = Color(0xFFB4B4B4),
     placeholder = Color(0xFF8E8E8E),
-    primaryAction = Color(0xFFFFFFFF),
-    onPrimaryAction = Color(0xFF0D0D0D),
-    sendDisabledBg = Color(0xFF4A4A50),
-    sendDisabledFg = Color(0xFF242428),
+    primaryAction = Color(0xFF8F73FF),
+    onPrimaryAction = Color(0xFFFFFFFF),
+    sendDisabledBg = Color(0xFF676767),
+    sendDisabledFg = Color(0xFF2F2F2F),
     safetyReadOnly = Color(0xFF94A3B8),
     safetyAuto = Color(0xFF34D399),
     safetyTurbo = Color(0xFFFBBF24),
-    danger = Color(0xFFF87171)
+    danger = Color(0xFFE5484D)
 )
 
-val LocalPhoneUsePalette = staticCompositionLocalOf { LightPalette }
+val LocalPhoneUsePalette = staticCompositionLocalOf { MChatLightPalette }
 
 @Composable
 fun PhoneUseTheme(
@@ -117,7 +124,7 @@ fun PhoneUseTheme(
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
     }
-    val palette = if (useDark) DarkPalette else LightPalette
+    val palette = if (useDark) MChatDarkPalette else MChatLightPalette
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -137,26 +144,32 @@ fun PhoneUseTheme(
 
     val colorScheme = if (useDark) {
         darkColorScheme(
-            primary = palette.primaryAction,
+            primary = palette.accent,
             onPrimary = palette.onPrimaryAction,
+            secondary = palette.accent,
+            onSecondary = palette.onPrimaryAction,
+            primaryContainer = palette.accentSoft,
             background = palette.background,
             onBackground = palette.textPrimary,
             surface = palette.card,
             onSurface = palette.textPrimary,
-            surfaceVariant = palette.surface,
+            surfaceVariant = palette.field,
             onSurfaceVariant = palette.textSecondary,
             outline = palette.hairline,
             error = palette.danger
         )
     } else {
         lightColorScheme(
-            primary = palette.primaryAction,
+            primary = palette.accent,
             onPrimary = palette.onPrimaryAction,
+            secondary = palette.accent,
+            onSecondary = palette.onPrimaryAction,
+            primaryContainer = palette.accentSoft,
             background = palette.background,
             onBackground = palette.textPrimary,
             surface = palette.card,
             onSurface = palette.textPrimary,
-            surfaceVariant = palette.surface,
+            surfaceVariant = palette.field,
             onSurfaceVariant = palette.textSecondary,
             outline = palette.hairline,
             error = palette.danger

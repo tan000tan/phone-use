@@ -24,6 +24,7 @@ import com.phoneuse.agent.engine.llm.LlmError
 import com.phoneuse.agent.engine.llm.LlmStreamEvent
 import com.phoneuse.agent.engine.llm.RoutedStreamEvent
 import com.phoneuse.agent.engine.safety.UserApprovalDecision
+import com.phoneuse.agent.service.InProcessAccessibilityBridge
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,7 +51,8 @@ data class ChatUiState(
     val allSkills: List<PresetSkillEntry> = emptyList(),
     val uiPreferences: UiPreferences = UiPreferences(),
     val hasConfiguredStt: Boolean = false,
-    val sttNoticeMessage: String? = null
+    val sttNoticeMessage: String? = null,
+    val isAccessibilityConnected: Boolean = false
 )
 
 /**
@@ -67,6 +69,7 @@ class ChatSessionViewModel(
     private val streamingMessageIdFlow = MutableStateFlow<String?>(null)
     private val errorMessageFlow = MutableStateFlow<String?>(null)
     private val sttNoticeMessageFlow = MutableStateFlow<String?>(null)
+    private val accessibilityRefreshTickFlow = MutableStateFlow(0)
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -372,6 +375,10 @@ class ChatSessionViewModel(
         errorMessageFlow.value = null
     }
 
+    fun refreshAccessibilityStatus() {
+        accessibilityRefreshTickFlow.update { it + 1 }
+    }
+
     private fun observeStateSources() {
         viewModelScope.launch {
             val baseFlow = combine(
@@ -405,9 +412,12 @@ class ChatSessionViewModel(
                 container.appSettingsRepository.skillsFlow,
                 container.appSettingsRepository.uiPreferencesFlow,
                 errorMessageFlow,
-                sttNoticeMessageFlow
-            ) { skills, prefs, err, sttNotice ->
-                ExtrasSlice(skills, prefs, err, sttNotice)
+                sttNoticeMessageFlow,
+                combine(InProcessAccessibilityBridge.connectedFlow, accessibilityRefreshTickFlow) { bridged, _ ->
+                    bridged || container.isAccessibilityReady()
+                }
+            ) { skills, prefs, err, sttNotice, a11yReady ->
+                ExtrasSlice(skills, prefs, err, sttNotice, a11yReady)
             }
 
             combine(baseFlow, runtimeFlow, extrasFlow) { base, runtime, extras ->
@@ -428,7 +438,8 @@ class ChatSessionViewModel(
                     allSkills = extras.skills,
                     uiPreferences = extras.uiPreferences,
                     hasConfiguredStt = base.hasStt,
-                    sttNoticeMessage = extras.sttNoticeMessage
+                    sttNoticeMessage = extras.sttNoticeMessage,
+                    isAccessibilityConnected = extras.isAccessibilityConnected
                 )
             }.collect { next ->
                 _uiState.value = next
@@ -556,7 +567,8 @@ class ChatSessionViewModel(
         val skills: List<PresetSkillEntry>,
         val uiPreferences: UiPreferences,
         val errorMessage: String?,
-        val sttNoticeMessage: String?
+        val sttNoticeMessage: String?,
+        val isAccessibilityConnected: Boolean
     )
 
     fun deleteSession(sessionId: String) {

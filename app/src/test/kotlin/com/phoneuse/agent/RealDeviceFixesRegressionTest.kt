@@ -1,8 +1,10 @@
 package com.phoneuse.agent
 
+import com.phoneuse.agent.contract.ModelProfile
 import com.phoneuse.agent.contract.ModelRole
 import com.phoneuse.agent.contract.ProviderConfig
 import com.phoneuse.agent.contract.RectBounds
+import com.phoneuse.agent.contract.SafetyMode
 import com.phoneuse.agent.contract.TaskStatus
 import com.phoneuse.agent.di.PhoneUseAppContainer
 import com.phoneuse.agent.engine.control.AccessibilityBackend
@@ -16,6 +18,9 @@ import com.phoneuse.agent.engine.llm.LlmError
 import com.phoneuse.agent.engine.llm.LlmOutcome
 import com.phoneuse.agent.engine.llm.LlmStreamEvent
 import com.phoneuse.agent.engine.llm.ModelsFetchResult
+import com.phoneuse.agent.engine.llm.ProviderPresetId
+import com.phoneuse.agent.engine.llm.ProviderPresets
+import com.phoneuse.agent.engine.llm.RemoteModelInfo
 import com.phoneuse.agent.engine.llm.TinkCredentialVault
 import com.phoneuse.agent.engine.perception.AccessibilityTreeSource
 import com.phoneuse.agent.engine.perception.CapturedFrame
@@ -29,6 +34,12 @@ import com.phoneuse.agent.state.SettingsViewModel
 import com.phoneuse.agent.ui.AppBackNavigator
 import com.phoneuse.agent.ui.AppDestination
 import com.phoneuse.agent.ui.BackAction
+import com.phoneuse.agent.ui.DrawerMenuSpec
+import com.phoneuse.agent.ui.chat.SafetyModeSheetSpec
+import com.phoneuse.agent.ui.settings.SingleApiModelHelper
+import com.phoneuse.agent.ui.theme.MChatDarkPalette
+import com.phoneuse.agent.ui.theme.MChatLightPalette
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -79,14 +90,19 @@ class RealDeviceFixesRegressionTest {
         assertEquals(BackAction.PassToSystem, nav.resolveSystemBack(hasOpenOverlay = false, isDrawerOpen = false))
 
         // 2. 弹窗优先级 > 抽屉 > 页面回退
+        nav.navigateTo(AppDestination.SETTINGS_HOME)
         nav.navigateTo(AppDestination.PROVIDER_SETTINGS)
         nav.navigateTo(AppDestination.SAFETY_AND_TRIGGERS)
         assertEquals(BackAction.DismissOverlay, nav.resolveSystemBack(hasOpenOverlay = true, isDrawerOpen = true))
         assertEquals(BackAction.CloseDrawer, nav.resolveSystemBack(hasOpenOverlay = false, isDrawerOpen = true))
 
-        // 3. 二级页面逐级返回上一页，最终回到聊天主页而非直接退出
+        // 3. 二级页面逐级返回上一页（子页 -> 设置主页 -> 聊天主页），绝不直接退出应用
         assertEquals(
             BackAction.NavigateTo(AppDestination.PROVIDER_SETTINGS),
+            nav.resolveSystemBack(hasOpenOverlay = false, isDrawerOpen = false)
+        )
+        assertEquals(
+            BackAction.NavigateTo(AppDestination.SETTINGS_HOME),
             nav.resolveSystemBack(hasOpenOverlay = false, isDrawerOpen = false)
         )
         assertEquals(
@@ -96,11 +112,98 @@ class RealDeviceFixesRegressionTest {
         assertEquals(AppDestination.CHAT, nav.currentDestination)
         assertEquals(BackAction.PassToSystem, nav.resolveSystemBack(hasOpenOverlay = false, isDrawerOpen = false))
 
-        // 4. 技能页 / 权限体检页返回均回到聊天页
+        // 4. 技能页 / 权限体检页从设置主页进入后，先退回设置主页，再退回聊天页
+        nav.navigateTo(AppDestination.SETTINGS_HOME)
         nav.navigateTo(AppDestination.SKILLS)
+        assertEquals(BackAction.NavigateTo(AppDestination.SETTINGS_HOME), nav.resolveSystemBack(false, false))
         assertEquals(BackAction.NavigateTo(AppDestination.CHAT), nav.resolveSystemBack(false, false))
+
+        nav.navigateTo(AppDestination.SETTINGS_HOME)
         nav.navigateTo(AppDestination.PERMISSIONS)
+        assertEquals(BackAction.NavigateTo(AppDestination.SETTINGS_HOME), nav.resolveSystemBack(false, false))
         assertEquals(BackAction.NavigateTo(AppDestination.CHAT), nav.resolveSystemBack(false, false))
+    }
+
+    @Test
+    fun `drawer exposes only single settings entry and safety sheet uses minimalist labels without long descriptions`() {
+        assertEquals(listOf("设置" to AppDestination.SETTINGS_HOME), DrawerMenuSpec.bottomEntries)
+
+        assertEquals("模式", SafetyModeSheetSpec.SHEET_TITLE)
+        assertEquals(
+            listOf(
+                SafetyMode.READ_ONLY to "Read-Only",
+                SafetyMode.AUTO to "Auto",
+                SafetyMode.TURBO to "Turbo"
+            ),
+            SafetyModeSheetSpec.options.map { it.mode to it.label }
+        )
+        SafetyModeSheetSpec.options.forEach { opt ->
+            assertFalse(opt.label.contains("（"))
+            assertFalse(opt.label.contains("拦截"))
+            assertFalse(opt.label.contains("审批"))
+        }
+
+        // MChat 紫色主题色板校验（严禁回退黑色按钮）
+        assertEquals(Color(0xFF7C5CFF), MChatLightPalette.primaryAction)
+        assertEquals(Color(0xFF8F73FF), MChatDarkPalette.primaryAction)
+        assertEquals(Color(0xFFEDE9F8), MChatLightPalette.userBubble)
+        assertEquals(Color(0xFF2C283B), MChatDarkPalette.userBubble)
+    }
+
+    @Test
+    fun `saving single api automatically binds PLANNER VISION FAST and deepseek preset defaults to deepseek-flash`() = runTest(testDispatcher) {
+        val dsPreset = ProviderPresets.find(ProviderPresetId.DEEPSEEK)
+        assertEquals("deepseek-flash", dsPreset.defaultModelId)
+
+        val container = createContainer(accessibilityReady = true)
+        val settingsVm = SettingsViewModel(container)
+
+        settingsVm.saveSingleApiAndTest(
+            providerId = "prov_primary",
+            providerName = "DeepSeek",
+            baseUrl = "https://api.deepseek.com/v1",
+            rawApiKey = "sk-deepseek-test-key",
+            modelId = "deepseek-flash"
+        )
+
+        val models = container.providerConfigRepository.modelsFlow.value
+        assertEquals("deepseek-flash", models.first { it.role == ModelRole.PLANNER }.modelId)
+        assertEquals("deepseek-flash", models.first { it.role == ModelRole.VISION }.modelId)
+        assertTrue(models.first { it.role == ModelRole.VISION }.supportsVision)
+        assertEquals("deepseek-flash", models.first { it.role == ModelRole.FAST }.modelId)
+        assertTrue(settingsVm.uiState.value.lastConnectionTest?.success == true)
+
+        // 若用户在高级配置独立绑定了 VISION，再保存单 API 时保留自定义 VISION
+        settingsVm.saveModelProfile(
+            ModelProfile(
+                id = "custom_vision_1",
+                providerId = "prov_primary",
+                modelId = "deepseek-v4-pro",
+                role = ModelRole.VISION,
+                supportsVision = true,
+                priority = 200
+            )
+        )
+        settingsVm.saveSingleApiAndTest(
+            providerId = "prov_primary",
+            providerName = "DeepSeek",
+            baseUrl = "https://api.deepseek.com/v1",
+            rawApiKey = null,
+            modelId = "deepseek-v4-pro"
+        )
+        val updatedModels = container.providerConfigRepository.modelsFlow.value
+        assertEquals("deepseek-v4-pro", updatedModels.first { it.role == ModelRole.PLANNER }.modelId)
+        assertTrue(updatedModels.any { it.id == "custom_vision_1" && it.role == ModelRole.VISION })
+
+        // 拉取模型列表不匹配时给出替换建议
+        assertEquals(
+            "deepseek-flash",
+            SingleApiModelHelper.findSuggestedReplacement("deepseek", listOf("deepseek-flash", "deepseek-v4-pro"))
+        )
+        assertEquals(
+            null,
+            SingleApiModelHelper.findSuggestedReplacement("deepseek-flash", listOf("deepseek-flash", "deepseek-v4-pro"))
+        )
     }
 
     @Test
@@ -121,7 +224,7 @@ class RealDeviceFixesRegressionTest {
         val modelsAfterFirst = container.providerConfigRepository.modelsFlow.value
         val planners = modelsAfterFirst.filter { it.role == ModelRole.PLANNER }
         assertEquals(1, planners.size)
-        assertEquals("deepseek-chat", planners.first().modelId)
+        assertEquals("deepseek-flash", planners.first().modelId)
         assertEquals("prov_ds", planners.first().providerId)
 
         // 再添加第二家服务商时，不重复覆盖已有 PLANNER

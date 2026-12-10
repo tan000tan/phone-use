@@ -42,7 +42,7 @@ import com.phoneuse.agent.ui.theme.AppIcons
 import com.phoneuse.agent.ui.theme.LocalPhoneUsePalette
 
 /**
- * 对标 MChat `SettingsCard`（圆角 20dp，极细 0.8dp 描边，纯净卡片底色）。
+ * 1:1 对标 MChat `SettingsCard`（圆角 22dp，极细 0.8dp 描边，纯净卡片底色）。
  */
 @Composable
 fun HairlineCard(
@@ -51,7 +51,7 @@ fun HairlineCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LocalPhoneUsePalette.current
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(22.dp)
     val baseModifier = modifier
         .fillMaxWidth()
         .clip(shape)
@@ -63,6 +63,104 @@ fun HairlineCard(
 }
 
 /**
+ * 1:1 对标 MChat `SettingsCard` + `SettingsRow` 分组卡片容器（圆角 22dp，行间 16dp 缩进分割线）。
+ */
+@Composable
+fun SettingsGroupCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val palette = LocalPhoneUsePalette.current
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.card)
+            .border(0.8.dp, palette.hairline, shape),
+        content = content
+    )
+}
+
+/**
+ * 1:1 对标 MChat `SettingsRow`：左图标+标题/副标题，右值+右箭头。
+ */
+@Composable
+fun SettingsGroupRow(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    value: String? = null,
+    icon: ImageVector? = null,
+    showChevron: Boolean = true
+) {
+    val palette = LocalPhoneUsePalette.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, top = 15.dp, end = 14.dp, bottom = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = palette.textPrimary,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = subtitle,
+                    color = palette.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+        if (!value.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = value,
+                color = palette.textSecondary,
+                fontSize = 13.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (showChevron) {
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = AppIcons.ChevronRight,
+                contentDescription = null,
+                tint = palette.textSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun SettingsGroupDivider() {
+    val palette = LocalPhoneUsePalette.current
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        thickness = 0.8.dp,
+        color = palette.hairline
+    )
+}
+
+/**
  * 对标 MChat `FloatingOrbButton`：圆形轻描边按钮，用于顶栏抽屉/返回/悬浮窗入口。
  */
 @Composable
@@ -71,7 +169,7 @@ fun OrbIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
+    size: Dp = 44.dp,
     tint: Color? = null,
     containerColor: Color? = null
 ) {
@@ -88,7 +186,7 @@ fun OrbIconButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = tint ?: palette.textPrimary,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -96,7 +194,7 @@ fun OrbIconButton(
 
 /**
  * 对标 MChat `SettingsScaffold` 规范二级页顶栏：
- * 自动适配 `statusBarsPadding()`，包含圆形 `←` 返回按钮、标题、可选右侧操作与极细底边。
+ * 自动适配 `statusBarsPadding()`，包含圆形 `←` 返回按钮、居中/左对齐标题与可选右侧操作。
  */
 @Composable
 fun SecondaryPageTopBar(
@@ -114,14 +212,14 @@ fun SecondaryPageTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OrbIconButton(
                 icon = AppIcons.ArrowBack,
                 contentDescription = "返回",
                 onClick = onBack,
-                size = 38.dp
+                size = 42.dp
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
@@ -164,19 +262,19 @@ fun SafetyModePill(
     val palette = LocalPhoneUsePalette.current
     val dotColor = palette.colorForSafetyMode(mode)
     val label = when (mode) {
-        SafetyMode.READ_ONLY -> "只读"
-        SafetyMode.AUTO -> "AUTO"
-        SafetyMode.TURBO -> "TURBO"
+        SafetyMode.READ_ONLY -> "Read-Only"
+        SafetyMode.AUTO -> "Auto"
+        SafetyMode.TURBO -> "Turbo"
     }
     Surface(
         onClick = onClick,
-        modifier = modifier.height(38.dp),
+        modifier = modifier.height(40.dp),
         shape = RoundedCornerShape(999.dp),
         color = palette.card,
         border = BorderStroke(0.8.dp, palette.hairline)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp),
+            modifier = Modifier.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SafetyStatusDot(color = dotColor)
@@ -184,7 +282,7 @@ fun SafetyModePill(
             Text(
                 text = label,
                 color = palette.textPrimary,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -193,30 +291,51 @@ fun SafetyModePill(
     }
 }
 
+/**
+ * 对标 MChat 紫色主操作按钮（`#7C5CFF` / `#8F73FF` + 纯白文字 + 14dp/胶囊圆角）。
+ */
+@Composable
+fun MChatPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    pillShape: Boolean = false
+) {
+    val palette = LocalPhoneUsePalette.current
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(46.dp),
+        shape = if (pillShape) CircleShape else RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = palette.accent,
+            contentColor = palette.onPrimaryAction,
+            disabledContainerColor = palette.accent.copy(alpha = 0.45f),
+            disabledContentColor = palette.onPrimaryAction.copy(alpha = 0.8f)
+        )
+    ) {
+        Text(text = text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/**
+ * 保留兼容签名，内部统一转发至 MChat 紫色主按钮（彻底清除纯黑按钮）。
+ */
 @Composable
 fun MonochromePrimaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
-) {
-    val palette = LocalPhoneUsePalette.current
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.height(42.dp),
-        shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = palette.primaryAction,
-            contentColor = palette.onPrimaryAction,
-            disabledContainerColor = palette.sendDisabledBg,
-            disabledContentColor = palette.sendDisabledFg
-        )
-    ) {
-        Text(text = text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
+) = MChatPrimaryButton(
+    text = text,
+    onClick = onClick,
+    modifier = modifier,
+    enabled = enabled,
+    pillShape = false
+)
 
 @Composable
 fun MonochromeOutlinedButton(
@@ -231,13 +350,13 @@ fun MonochromeOutlinedButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(42.dp),
+        modifier = modifier.height(44.dp),
         shape = RoundedCornerShape(14.dp),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         border = BorderStroke(0.8.dp, accentColor?.copy(alpha = 0.65f) ?: palette.hairline),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = fg)
     ) {
-        Text(text = text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text = text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -251,7 +370,7 @@ fun SectionHeaderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 2.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

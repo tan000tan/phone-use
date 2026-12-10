@@ -1,5 +1,6 @@
 package com.phoneuse.agent
 
+import android.provider.Settings
 import com.phoneuse.agent.device.DevicePermissionInspector
 import com.phoneuse.agent.device.PermissionItemId
 import com.phoneuse.agent.device.PermissionStatus
@@ -68,5 +69,22 @@ class DevicePermissionAndRomTest {
         )
         assertTrue(readyReport.allCoreReady)
         assertFalse(readyReport.canAutoRestoreAccessibility)
+    }
+
+    @Test
+    fun `accessibility intent specs use standard action without no_history and respect activity context`() {
+        val activitySpecs = RomSettingsNavigator.buildAccessibilityIntentSpecs(isActivityContext = true)
+        assertEquals(2, activitySpecs.size)
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, activitySpecs[0].action)
+        assertEquals(Settings.ACTION_SETTINGS, activitySpecs[1].action)
+        assertTrue(activitySpecs.all { !it.addNewTaskFlag })
+        assertTrue(activitySpecs.all { !it.addNoHistoryFlag })
+        assertTrue(activitySpecs.all { it.componentPackage == null && it.componentClass == null })
+
+        val appSpecs = RomSettingsNavigator.buildAccessibilityIntentSpecs(isActivityContext = false)
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, appSpecs[0].action)
+        assertEquals(Settings.ACTION_SETTINGS, appSpecs[1].action)
+        assertTrue(appSpecs.all { it.addNewTaskFlag })
+        assertTrue(appSpecs.all { !it.addNoHistoryFlag })
     }
 }

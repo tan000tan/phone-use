@@ -57,7 +57,7 @@ class AppRepositoryPersistenceTest {
             role = ModelRole.PLANNER
         )
 
-        repoA.saveProvider(provider, secretKey)
+        repoA.saveProvider(provider, secretKey, autoBindDefaultPlanner = false)
         repoA.saveModelProfile(model)
 
         // 校验落盘 JSON 绝不含明文 API Key

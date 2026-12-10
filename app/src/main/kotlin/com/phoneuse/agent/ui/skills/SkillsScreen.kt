@@ -155,7 +155,7 @@ fun SkillsScreen(
                             onCheckedChange = { onToggleSkill(entry.manifest.id, it) },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = palette.onPrimaryAction,
-                                checkedTrackColor = palette.primaryAction
+                                checkedTrackColor = palette.accent
                             )
                         )
                     }

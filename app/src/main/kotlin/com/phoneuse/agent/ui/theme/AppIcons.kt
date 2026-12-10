@@ -15,9 +15,32 @@ import androidx.compose.ui.unit.dp
 object AppIcons {
     val Menu: ImageVector by lazy {
         strokeIcon("Menu") {
-            moveTo(4f, 6f); lineTo(20f, 6f)
-            moveTo(4f, 12f); lineTo(20f, 12f)
-            moveTo(4f, 18f); lineTo(20f, 18f)
+            moveTo(4f, 8.5f); lineTo(20f, 8.5f)
+            moveTo(4f, 15.5f); lineTo(14.5f, 15.5f)
+        }
+    }
+
+    val Settings: ImageVector by lazy {
+        strokeIcon("Settings") {
+            moveTo(12f, 9f)
+            quadTo(15f, 9f, 15f, 12f)
+            quadTo(15f, 15f, 12f, 15f)
+            quadTo(9f, 15f, 9f, 12f)
+            quadTo(9f, 9f, 12f, 9f)
+            moveTo(12f, 3.5f); lineTo(12f, 5.5f)
+            moveTo(12f, 18.5f); lineTo(12f, 20.5f)
+            moveTo(3.5f, 12f); lineTo(5.5f, 12f)
+            moveTo(18.5f, 12f); lineTo(20.5f, 12f)
+            moveTo(6f, 6f); lineTo(7.4f, 7.4f)
+            moveTo(16.6f, 16.6f); lineTo(18f, 18f)
+            moveTo(18f, 6f); lineTo(16.6f, 7.4f)
+            moveTo(7.4f, 16.6f); lineTo(6f, 18f)
+        }
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        strokeIcon("ChevronRight") {
+            moveTo(9f, 6f); lineTo(15f, 12f); lineTo(9f, 18f)
         }
     }
 

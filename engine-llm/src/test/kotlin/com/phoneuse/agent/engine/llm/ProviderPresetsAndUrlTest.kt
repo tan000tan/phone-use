@@ -2,6 +2,7 @@ package com.phoneuse.agent.engine.llm
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,6 +24,8 @@ class ProviderPresetsAndUrlTest {
         )
 
         assertEquals("https://api.deepseek.com/v1", ProviderPresets.find(ProviderPresetId.DEEPSEEK).defaultBaseUrl)
+        assertEquals("deepseek-flash", ProviderPresets.find(ProviderPresetId.DEEPSEEK).defaultModelId)
+        assertNotEquals("deepseek", ProviderPresets.find(ProviderPresetId.DEEPSEEK).defaultModelId)
         assertEquals(
             "https://dashscope.aliyuncs.com/compatible-mode/v1",
             ProviderPresets.find(ProviderPresetId.ALIYUN_BAILIAN).defaultBaseUrl

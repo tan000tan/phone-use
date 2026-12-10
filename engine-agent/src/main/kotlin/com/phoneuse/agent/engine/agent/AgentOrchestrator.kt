@@ -21,6 +21,7 @@ import com.phoneuse.agent.contract.ToolRegistry
 import com.phoneuse.agent.contract.TracePhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import java.util.UUID
 
@@ -419,6 +420,10 @@ class AgentOrchestrator(
                         stepCount++
                         totalCompletedSteps++
                         emitState(TaskStatus.RUNNING)
+                        if (intent is ActionIntent.LaunchApp && actionResult.success && config.postLaunchAppDelayMs > 0L) {
+                            // 等待系统完成目标 App 前台窗口切换后再读下一帧，避免连续停留在自身界面
+                            delay(config.postLaunchAppDelayMs)
+                        }
                     }
                 }
             }

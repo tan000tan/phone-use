@@ -133,7 +133,7 @@ fun SafetyAndTriggerSettingsScreen(
                                 },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = palette.onPrimaryAction,
-                                    checkedTrackColor = palette.primaryAction
+                                    checkedTrackColor = palette.accent
                                 )
                             )
                         }
@@ -274,12 +274,12 @@ fun SafetyAndTriggerSettingsScreen(
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("外观主题（适配 OLED 纯黑护眼）", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("外观主题（浅色 / MChat 深灰 / 跟随系统）", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
                             AppThemeMode.SYSTEM to "跟随系统",
-                            AppThemeMode.LIGHT to "纯白浅色",
-                            AppThemeMode.DARK to "OLED 纯黑"
+                            AppThemeMode.LIGHT to "浅色",
+                            AppThemeMode.DARK to "深色"
                         ).forEach { (mode, label) ->
                             FilterChip(
                                 selected = prefs.themeMode == mode,
@@ -319,7 +319,7 @@ private fun PreferenceSwitchRow(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = palette.onPrimaryAction,
-                checkedTrackColor = palette.primaryAction
+                checkedTrackColor = palette.accent
             )
         )
     }
