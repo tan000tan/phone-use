@@ -18,3 +18,11 @@ key.properties
 captures/
 .DS_Store
 Thumbs.db
+
+# Local private launcher icon overlay & local artifacts (never push to public repo)
+app/src/local/
+local-assets/
+*.apk
+*.aab
+.env
+.env.*

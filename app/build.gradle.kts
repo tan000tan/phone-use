@@ -23,6 +23,12 @@ android {
         compose = true
     }
 
+    val localResDir = file("src/local/res")
+    if (localResDir.exists()) {
+        sourceSets.getByName("debug").res.srcDir(localResDir)
+        sourceSets.getByName("release").res.srcDir(localResDir)
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
